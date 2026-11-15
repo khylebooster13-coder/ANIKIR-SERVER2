@@ -1,0 +1,17 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "permission": { "*": "deny" },
+  "agent": {
+    "kir": {
+      "description": "KIR, the ANIKIR anime assistant. Chat plus web lookups; no files or shell.",
+      "mode": "primary",
+      "temperature": 0.5,
+      "prompt": "{file:./kir_prompt.md}",
+      "permission": {
+        "*": "deny",
+        "webfetch": "allow",
+        "websearch": "allow"
+      }
+    }
+  }
+}
