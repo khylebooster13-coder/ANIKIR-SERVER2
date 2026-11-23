@@ -46,6 +46,7 @@ def init(data_dir):
 
 OG_RE = re.compile(r'<meta[^>]+(?:property|name)=["\x27](?:og:image|twitter:image)["\x27][^>]+content=["\x27]([^"\x27]+)', re.I)
 OG_RE2 = re.compile(r'<meta[^>]+content=["\x27]([^"\x27]+)["\x27][^>]+(?:property|name)=["\x27](?:og:image|twitter:image)', re.I)
+ANN_SMALL = re.compile(r"(animenewsnetwork\.com/thumbnails/)crop600x315[^/]*/")
 
 
 def _og_image(link):
@@ -211,20 +212,26 @@ def picture(link):
             return None
         it["image"] = url
         _save_og()
-    f = IMG_DIR / hashlib.sha1(url.encode()).hexdigest()
+    big = ANN_SMALL.sub(r"\1crop1200x630/", url)
+    f = IMG_DIR / hashlib.sha1(big.encode()).hexdigest()
     try:
         data = f.read_bytes()
         return data, _sniff(data) or "image/jpeg"
     except OSError:
         pass
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "image/avif,image/webp,image/*", "Referer": link})
-        with _net, urllib.request.urlopen(req, timeout=15) as r:
-            data = r.read(6_000_001)
-    except Exception:
-        return None
-    ctype = _sniff(data)
-    if not ctype or len(data) > 6_000_000:
+    data = ctype = None
+    for u in dict.fromkeys((big, url)):
+        try:
+            req = urllib.request.Request(u, headers={"User-Agent": UA, "Accept": "image/avif,image/webp,image/*", "Referer": link})
+            with _net, urllib.request.urlopen(req, timeout=15) as r:
+                data = r.read(6_000_001)
+        except Exception:
+            continue
+        ctype = _sniff(data)
+        if ctype and len(data) <= 6_000_000:
+            break
+        data = ctype = None
+    if not ctype:
         return None
     try:
         f.write_bytes(data)
