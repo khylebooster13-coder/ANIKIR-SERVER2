@@ -6,7 +6,7 @@ import threading
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait as _wait
 from email.utils import parsedate_to_datetime
 
 FEEDS = [
@@ -36,6 +36,7 @@ IMG_KEEP = 400
 SIZE_FILE = None
 _sizes = {}
 MEASURE_TOP = 12
+_measure_pool = ThreadPoolExecutor(max_workers=6)
 
 
 def init(data_dir):
@@ -103,20 +104,30 @@ def _measure(it):
         return
     if w:
         _sizes[link] = w
+        it["pw"] = w
 
 
 def _measure_top(items):
+    for it in items:
+        if it["link"] in _sizes:
+            it["pw"] = _sizes[it["link"]]
     todo = [it for it in items[:MEASURE_TOP] if it["link"] not in _sizes]
     if todo:
-        with ThreadPoolExecutor(max_workers=6) as ex:
-            list(ex.map(_measure, todo))
-        if SIZE_FILE:
-            with _save_lock:
-                try:
-                    SIZE_FILE.write_text(json.dumps({k: v for k, v in _sizes.items() if k in _known}), "utf-8")
-                except OSError:
-                    pass
-        _save_og()
+        futs = [_measure_pool.submit(_measure, it) for it in todo]
+
+        def saved(_f=None):
+            if any(not f.done() for f in futs):
+                return
+            if SIZE_FILE:
+                with _save_lock:
+                    try:
+                        SIZE_FILE.write_text(json.dumps({k: v for k, v in _sizes.items() if k in _known}), "utf-8")
+                    except OSError:
+                        pass
+            _save_og()
+        for f in futs:
+            f.add_done_callback(saved)
+        _wait(futs, timeout=3)
     for it in items:
         if it["link"] in _sizes:
             it["pw"] = _sizes[it["link"]]
@@ -204,6 +215,7 @@ def _fetch(feed):
             "date": ts,
             "summary": _clean(desc or content),
             "image": _bigger(_image(it, desc, content)),
+            "thumb": _image(it, desc, content),
             "tags": cats[:4],
         })
     return out
@@ -273,7 +285,7 @@ def _sniff(data):
     return None
 
 
-def picture(link):
+def picture(link, small=False):
     if not _known:
         get_news()
     it = _known.get(link)
@@ -286,7 +298,10 @@ def picture(link):
             return None
         it["image"] = url
         _save_og()
-    big = ANN_SMALL.sub(r"\1crop1200x630/", url)
+    if small:
+        big = (it.get("thumb") or url).replace("cdn.myanimelist.net/s/", "cdn.myanimelist.net/r/400x400/s/")
+    else:
+        big = ANN_SMALL.sub(r"\1crop1200x630/", url)
     f = IMG_DIR / hashlib.sha1(big.encode()).hexdigest()
     try:
         data = f.read_bytes()
