@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: anikir-api
+    runtime: python
+    rootDir: server
+    plan: starter
+    buildCommand: npm install --omit=dev
+    startCommand: python server.py
+    healthCheckPath: /api/health
+    autoDeploy: true
+    disk:
+      name: anikir-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: ANIKIR_DATA_DIR
+        value: /var/data
+      - key: ANIKIR_WEB_DIR
+        value: none
+      - key: ANIKIR_TRUST_PROXY
+        value: "2"
+      - key: ANIKIR_SECURE_COOKIE
+        value: "1"
+      - key: ANIKIR_OPENCODE
+        value: "1"

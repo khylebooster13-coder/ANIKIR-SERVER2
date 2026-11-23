@@ -1,0 +1,8 @@
+{
+  "name": "anikir-server-tools",
+  "private": true,
+  "description": "Only for KIR online: Render's build runs `npm install` here so OpenCode lands in server/node_modules. The Python server itself needs no packages.",
+  "dependencies": {
+    "opencode-ai": "1.19.6"
+  }
+}
