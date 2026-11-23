@@ -1,6 +1,8 @@
 import argparse
 import email.utils
+import gzip
 import json
+import re
 import mimetypes
 import socket
 import sys
@@ -29,6 +31,10 @@ mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("image/webp", ".webp")
 mimetypes.add_type("text/css", ".css")
 
+HASHED = re.compile(r"^assets/.+-[\w-]{8}\.(js|css)$")
+ZIPPABLE = ("text/", "application/json", "image/svg+xml")
+_gz_cache = {}
+_gz_lock = threading.Lock()
 _fail_lock = threading.Lock()
 _login_fails = {}
 
@@ -62,9 +68,29 @@ class Handler(BaseHTTPRequestHandler):
             return
         super().log_request(code, size)
 
-    def _send(self, code, body=b"", ctype="application/json; charset=utf-8", headers=None):
+    def _send(self, code, body=b"", ctype="application/json; charset=utf-8", headers=None, gz_key=None):
+        zipped = False
+        if (len(body) > 1024 and ctype.startswith(ZIPPABLE)
+                and "gzip" in (self.headers.get("Accept-Encoding") or "")):
+            if gz_key:
+                with _gz_lock:
+                    hit = _gz_cache.get(gz_key)
+                if hit is None:
+                    hit = gzip.compress(body, 6)
+                    with _gz_lock:
+                        if len(_gz_cache) > 64:
+                            _gz_cache.clear()
+                        _gz_cache[gz_key] = hit
+                body = hit
+            else:
+                body = gzip.compress(body, 5)
+            zipped = True
         self.send_response(code)
         self.send_header("Content-Type", ctype)
+        if zipped:
+            self.send_header("Content-Encoding", "gzip")
+        if ctype.startswith(ZIPPABLE):
+            self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "same-origin")
@@ -146,8 +172,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(304, b"", ctype, {"Cache-Control": "no-cache", "Last-Modified": last_mod})
             except (TypeError, ValueError):
                 pass
-        cache = "no-cache" if code_file else "public, max-age=3600"
-        self._send(200, target.read_bytes(), ctype, {"Cache-Control": cache, "Last-Modified": last_mod})
+        if HASHED.match(target.relative_to(SITE_DIR).as_posix()):
+            cache = "public, max-age=31536000, immutable"
+        else:
+            cache = "no-cache" if code_file else "public, max-age=3600"
+        self._send(200, target.read_bytes(), ctype, {"Cache-Control": cache, "Last-Modified": last_mod},
+                   gz_key=(str(target), mtime))
 
     def _api(self, method, path):
         try:
