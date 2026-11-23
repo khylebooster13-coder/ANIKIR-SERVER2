@@ -1,5 +1,7 @@
 import hashlib
 import json
+import re
+import sqlite3
 import threading
 import time
 import urllib.error
@@ -9,73 +11,166 @@ URL = "https://graphql.anilist.co"
 UA = "ANIKIR/1.0 (personal anime tracker)"
 TTL = 20 * 60
 TTL_SCHEDULE = 10 * 60
+TTL_LISTS = 60 * 60
+TTL_RELATIONS = 3 * 3600
+TTL_CHARACTERS = 7 * 86400
+TTL_SHARED = 10 * 60
+STALE_MAX = 7 * 86400
 MAX_ENTRIES = 800
+MAX_DISK = 20_000
 MAX_QUERY = 20_000
-WAIT_MAX = 20
+MAX_SHARE = 1_000_000
+WAIT_MAX = 3
+WANTED_SECS = 180
 
 _lock = threading.Lock()
+_db_lock = threading.Lock()
 _cache = {}
 _inflight = {}
+_wanted = {}
 _net = threading.Semaphore(2)
-_state = {"blocked_until": 0.0}
-stats = {"hits": 0, "misses": 0, "limited": 0, "stale": 0}
+_state = {"blocked_until": 0.0, "puts": 0}
+_db = None
+stats = {"hits": 0, "misses": 0, "limited": 0, "stale": 0, "busy": 0, "shared": 0, "disk": 0}
 log = lambda msg: None
 
 
 class AniListError(Exception):
-    def __init__(self, msg, status=502):
+    def __init__(self, msg, status=502, busy=False):
         super().__init__(msg)
         self.status = status
+        self.busy = busy
+
+
+def init(data_dir):
+    global _db
+    try:
+        data_dir.mkdir(parents=True, exist_ok=True)
+        _db = sqlite3.connect(str(data_dir / "anilist_cache.db"), check_same_thread=False, timeout=10)
+        _db.execute("PRAGMA journal_mode=WAL")
+        _db.execute("CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, exp REAL, body BLOB, used REAL, shared INTEGER)")
+        _db.commit()
+    except sqlite3.Error:
+        _db = None
 
 
 def _key(query, variables):
     return hashlib.sha256((query + "\n" + json.dumps(variables or {}, sort_keys=True)).encode()).hexdigest()
 
 
+def ttl_for(query):
+    if "airingSchedules" in query:
+        return TTL_SCHEDULE
+    if "characters(" in query and "media(" not in query:
+        return TTL_CHARACTERS
+    if "relations{" in query.replace(" ", "") and "description" not in query:
+        return TTL_RELATIONS
+    if "idMal_in" not in query and "search:" not in query and "Page(" in query and "sort:" in query:
+        return TTL_LISTS
+    return TTL
+
+
 def _cacheable(status, body):
     return status == 200 and b'"errors"' not in body
 
 
-def fetch(query, variables=None, fresh=False):
+def _get(key):
+    with _lock:
+        e = _cache.get(key)
+        if e:
+            e[2] = time.time()
+            return e
+    if _db is None:
+        return None
+    try:
+        with _db_lock:
+            row = _db.execute("SELECT exp, body, used, shared FROM cache WHERE key=?", (key,)).fetchone()
+    except sqlite3.Error:
+        return None
+    if not row:
+        return None
+    e = [row[0], bytes(row[1]), time.time(), row[3]]
+    with _lock:
+        _cache[key] = e
+        _trim()
+    stats["disk"] += 1
+    return e
+
+
+def _trim():
+    if len(_cache) > MAX_ENTRIES:
+        for k, _ in sorted(_cache.items(), key=lambda kv: kv[1][2])[: len(_cache) - MAX_ENTRIES]:
+            _cache.pop(k, None)
+
+
+def _put(key, body, ttl, shared=0):
+    now = time.time()
+    with _lock:
+        _cache[key] = [now + ttl, body, now, shared]
+        _trim()
+    if _db is None:
+        return
+    try:
+        with _db_lock:
+            _db.execute("INSERT OR REPLACE INTO cache (key, exp, body, used, shared) VALUES (?,?,?,?,?)",
+                        (key, now + ttl, body, now, shared))
+            _state["puts"] += 1
+            if _state["puts"] % 500 == 0:
+                _db.execute("DELETE FROM cache WHERE exp < ?", (now - STALE_MAX,))
+                _db.execute("DELETE FROM cache WHERE key IN (SELECT key FROM cache ORDER BY used DESC LIMIT -1 OFFSET ?)",
+                            (MAX_DISK,))
+            _db.commit()
+    except sqlite3.Error:
+        pass
+
+
+def _check(query, variables):
     if not isinstance(query, str) or not query.strip() or len(query) > MAX_QUERY:
         raise AniListError("Bad query", 400)
     if query.lstrip().lower().startswith("mutation"):
         raise AniListError("Only read queries are allowed", 400)
     if variables is not None and not isinstance(variables, dict):
         raise AniListError("Bad variables", 400)
+
+
+def fetch(query, variables=None, fresh=False, wait=WAIT_MAX):
+    _check(query, variables)
     key = _key(query, variables)
     while True:
+        e = None if fresh else _get(key)
+        if e and e[0] > time.time():
+            stats["hits"] += 1
+            return 200, e[1]
         with _lock:
-            e = _cache.get(key)
-            if e and e[0] > time.time() and not fresh:
-                e[2] = time.time()
-                stats["hits"] += 1
-                return 200, e[1]
             ev = _inflight.get(key)
             mine = ev is None
             if mine:
                 ev = _inflight[key] = threading.Event()
         if mine:
             break
-        ev.wait(WAIT_MAX + 25)
+        ev.wait(wait + 25)
         fresh = False
     try:
-        status, body = _ask(query, variables)
+        status, body = _ask(query, variables, wait)
         if _cacheable(status, body):
+            _put(key, body, ttl_for(query))
             with _lock:
-                now = time.time()
-                _cache[key] = [now + (TTL_SCHEDULE if "airingSchedules" in query else TTL), body, now]
-                if len(_cache) > MAX_ENTRIES:
-                    for k, _ in sorted(_cache.items(), key=lambda kv: kv[1][2])[: len(_cache) - MAX_ENTRIES]:
-                        _cache.pop(k, None)
+                _wanted.pop(key, None)
         stats["misses"] += 1
         return status, body
-    except AniListError:
-        with _lock:
-            e = _cache.get(key)
-        if e:
+    except AniListError as err:
+        e = _get(key)
+        if e and e[0] > time.time() - STALE_MAX:
             stats["stale"] += 1
             return 200, e[1]
+        if err.busy:
+            stats["busy"] += 1
+            with _lock:
+                now = time.time()
+                _wanted[key] = now + WANTED_SECS
+                if len(_wanted) > 2000:
+                    for k in [k for k, t in _wanted.items() if t < now]:
+                        _wanted.pop(k, None)
         raise
     finally:
         with _lock:
@@ -83,13 +178,13 @@ def fetch(query, variables=None, fresh=False):
         ev.set()
 
 
-def _ask(query, variables):
+def _ask(query, variables, wait_max):
     data = json.dumps({"query": query, "variables": variables or {}}).encode()
     for attempt in range(4):
         wait = _state["blocked_until"] - time.time()
         if wait > 0:
-            if wait > WAIT_MAX:
-                raise AniListError("AniList is busy. Try again in a minute.", 429)
+            if wait > wait_max:
+                raise AniListError("AniList is busy. Try again in a minute.", 429, busy=True)
             time.sleep(wait)
         req = urllib.request.Request(URL, data=data, headers={
             "Content-Type": "application/json", "Accept": "application/json", "User-Agent": UA})
@@ -115,11 +210,32 @@ def _ask(query, variables):
             if attempt >= 2:
                 raise AniListError("AniList didn't respond.", 502)
             time.sleep(2)
-    raise AniListError("AniList is busy. Try again in a minute.", 429)
+    raise AniListError("AniList is busy. Try again in a minute.", 429, busy=True)
+
+
+def share(query, variables, payload):
+    _check(query, variables)
+    key = _key(query, variables)
+    now = time.time()
+    with _lock:
+        if _wanted.get(key, 0) < now:
+            raise AniListError("Not needed", 409)
+    if not isinstance(payload, dict) or "errors" in payload or not isinstance(payload.get("data"), dict):
+        raise AniListError("Bad answer", 400)
+    data = payload["data"]
+    if not data or any(not re.search(r"(?<![\w$])" + re.escape(k) + r"\s*[:({\s]", query) for k in data):
+        raise AniListError("Answer doesn't match the question", 400)
+    body = json.dumps({"data": data}, separators=(",", ":")).encode()
+    if len(body) > MAX_SHARE:
+        raise AniListError("Answer too large", 413)
+    _put(key, body, min(ttl_for(query), TTL_SHARED), shared=1)
+    with _lock:
+        _wanted.pop(key, None)
+    stats["shared"] += 1
 
 
 def query(q, variables=None, fresh=False):
-    status, body = fetch(q, variables, fresh)
+    status, body = fetch(q, variables, fresh, wait=20)
     try:
         j = json.loads(body)
     except ValueError:

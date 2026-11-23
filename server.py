@@ -21,6 +21,7 @@ import kir_opencode as kir
 import news
 
 news.init(db.DATA_DIR)
+anilist.init(db.DATA_DIR)
 
 SITE_DIR = config.WEB_DIR
 COOKIE = "anikir_session"
@@ -36,6 +37,9 @@ ZIPPABLE = ("text/", "application/json", "image/svg+xml")
 _gz_cache = {}
 _gz_lock = threading.Lock()
 _fail_lock = threading.Lock()
+_share_lock = threading.Lock()
+_shares = {}
+SHARE_PER_10MIN = 200
 _login_fails = {}
 
 
@@ -58,6 +62,7 @@ def lan_addresses():
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "ANIKIR/1.0"
+    timeout = 60
     log_fn = print
 
     def log_message(self, fmt, *args):
@@ -216,8 +221,9 @@ class Handler(BaseHTTPRequestHandler):
                                         "sources": [f["name"] for f in news.FEEDS]})
 
             if path == "/api/news/img" and method == "GET":
-                link = (parse_qs(urlparse(self.path).query).get("link") or [""])[0]
-                pic = news.picture(link)
+                qs = parse_qs(urlparse(self.path).query)
+                link = (qs.get("link") or [""])[0]
+                pic = news.picture(link, small=(qs.get("s") or [""])[0] == "1")
                 if not pic:
                     return self._send(404, b"No picture", "text/plain", {"Cache-Control": "private, max-age=600"})
                 return self._send(200, pic[0], pic[1], {"Cache-Control": "private, max-age=86400"})
@@ -231,8 +237,26 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     status, body = anilist.fetch(b.get("query"), b.get("variables"), bool(b.get("fresh")) and bool(user))
                 except anilist.AniListError as e:
-                    return self._json(e.status, {"errors": [{"message": str(e)}]})
+                    return self._json(e.status, {"errors": [{"message": str(e)}], "busy": e.busy})
                 return self._send(status, body, headers={"Cache-Control": "no-store"})
+
+            if path == "/api/anilist/share" and method == "POST":
+                if not self._same_origin_write():
+                    return self._json(403, {"error": "Bad request"})
+                if not user:
+                    return self._json(401, {"error": "Sign in first."})
+                now = time.time()
+                with _share_lock:
+                    recent = [t for t in _shares.get(user["id"], []) if t > now - 600]
+                    if len(recent) >= SHARE_PER_10MIN:
+                        return self._json(429, {"error": "Too many"})
+                    _shares[user["id"]] = recent + [now]
+                b = self._body()
+                try:
+                    anilist.share(b.get("query"), b.get("variables"), b.get("answer"))
+                except anilist.AniListError as e:
+                    return self._json(e.status, {"error": str(e)})
+                return self._json(200, {"ok": True})
 
             if not user:
                 return self._json(401, {"error": "Sign in first."})
@@ -315,6 +339,8 @@ class Handler(BaseHTTPRequestHandler):
 
 class _HTTPServer(ThreadingHTTPServer):
     daemon_threads = True
+    allow_reuse_address = sys.platform != "win32"
+    request_queue_size = 128
 
     def handle_error(self, request, client_address):
         if isinstance(sys.exc_info()[1], ConnectionError):
