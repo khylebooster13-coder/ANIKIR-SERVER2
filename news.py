@@ -33,20 +33,93 @@ _save_lock = threading.Lock()
 IMG_KEEP = 400
 
 
+SIZE_FILE = None
+_sizes = {}
+MEASURE_TOP = 12
+
+
 def init(data_dir):
-    global OG_FILE, IMG_DIR, _og
+    global OG_FILE, IMG_DIR, SIZE_FILE, _og, _sizes
     OG_FILE = data_dir / "news_images.json"
+    SIZE_FILE = data_dir / "news_sizes.json"
     IMG_DIR = data_dir / "news_img"
     IMG_DIR.mkdir(parents=True, exist_ok=True)
     try:
         _og = json.loads(OG_FILE.read_text("utf-8"))
     except (OSError, ValueError):
         _og = {}
+    try:
+        _sizes = json.loads(SIZE_FILE.read_text("utf-8"))
+    except (OSError, ValueError):
+        _sizes = {}
 
 
 OG_RE = re.compile(r'<meta[^>]+(?:property|name)=["\x27](?:og:image|twitter:image)["\x27][^>]+content=["\x27]([^"\x27]+)', re.I)
 OG_RE2 = re.compile(r'<meta[^>]+content=["\x27]([^"\x27]+)["\x27][^>]+(?:property|name)=["\x27](?:og:image|twitter:image)', re.I)
 ANN_SMALL = re.compile(r"(animenewsnetwork\.com/thumbnails/)crop600x315[^/]*/")
+ANN_THUMB = re.compile(r"(animenewsnetwork\.com/)thumbnails/[^/]+/")
+
+
+def _dims(b):
+    if b[:8] == b"\x89PNG\r\n\x1a\n" and len(b) >= 24:
+        return int.from_bytes(b[16:20], "big")
+    if b[:6] in (b"GIF87a", b"GIF89a"):
+        return int.from_bytes(b[6:8], "little")
+    if b[:4] == b"RIFF" and b[8:12] == b"WEBP":
+        kind = b[12:16]
+        if kind == b"VP8X":
+            return 1 + int.from_bytes(b[24:27], "little")
+        if kind == b"VP8 ":
+            return int.from_bytes(b[26:28], "little") & 0x3FFF
+        if kind == b"VP8L":
+            return 1 + (int.from_bytes(b[21:25], "little") & 0x3FFF)
+    if b[:2] == b"\xff\xd8":
+        i = 2
+        while i + 9 < len(b):
+            if b[i] != 0xFF:
+                i += 1
+                continue
+            mk = b[i + 1]
+            if 0xC0 <= mk <= 0xCF and mk not in (0xC4, 0xC8, 0xCC):
+                return int.from_bytes(b[i + 7:i + 9], "big")
+            i += 2 + int.from_bytes(b[i + 2:i + 4], "big")
+    return None
+
+
+def _measure(it):
+    link = it["link"]
+    if link in _sizes:
+        return
+    url = it.get("image") or _og_image(link)
+    if not url:
+        return
+    it["image"] = url
+    try:
+        req = urllib.request.Request(ANN_THUMB.sub(r"\1images/", url),
+                                     headers={"User-Agent": UA, "Range": "bytes=0-131071", "Referer": link})
+        with _net, urllib.request.urlopen(req, timeout=12) as r:
+            w = _dims(r.read(131_072))
+    except Exception:
+        return
+    if w:
+        _sizes[link] = w
+
+
+def _measure_top(items):
+    todo = [it for it in items[:MEASURE_TOP] if it["link"] not in _sizes]
+    if todo:
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            list(ex.map(_measure, todo))
+        if SIZE_FILE:
+            with _save_lock:
+                try:
+                    SIZE_FILE.write_text(json.dumps({k: v for k, v in _sizes.items() if k in _known}), "utf-8")
+                except OSError:
+                    pass
+        _save_og()
+    for it in items:
+        if it["link"] in _sizes:
+            it["pw"] = _sizes[it["link"]]
 
 
 def _og_image(link):
@@ -167,6 +240,7 @@ def get_news(force=False):
         if not it["image"] and _og.get(it["link"]):
             it["image"] = _og[it["link"]]
     _known.update({it["link"]: it for it in pool})
+    _measure_top(uniq)
     with _lock:
         if uniq or not _cache["items"]:
             _cache.update(t=time.time(), items=uniq[:120], all=pool, errors=errors)
