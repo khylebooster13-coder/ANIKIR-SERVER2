@@ -41,67 +41,100 @@ WELCOME = """<!doctype html>
 <title>ANIKIR · ON AIR</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23FF5A3C'/%3E%3Cpath d='M17 49 L32 15 L47 49' fill='none' stroke='%23fff' stroke-width='7.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@500;700;900&family=Geist+Mono:wght@500&family=Noto+Sans+JP:wght@900&text=%E6%94%BE%E9%80%81%E4%B8%AD%E6%AC%A1%E5%9B%9E%E7%94%9F%E6%94%BE%E9%80%81&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Geist:ital,wght@0,500;0,700;0,900;1,900&family=Geist+Mono:wght@500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@900&text=%E6%94%BE%E9%80%81%E4%B8%AD%E6%AC%A1%E5%9B%9E%E3%83%89%E3%83%B3%EF%BC%81%E3%82%B5%E3%83%BC%E3%83%90%E3%83%BC%E3%80%81%E8%A6%9A%E9%86%92%E7%AC%AC%E8%A9%B1%E3%80%8C%E3%80%8D&display=swap" rel="stylesheet">
+<link rel="preload" as="image" href="/kir.webp">
 <style>
-:root{color-scheme:dark;--a:#FF5A3C;--red:#e8202c}
+:root{color-scheme:dark;--a:#FF5A3C;--red:#e8202c;--ink:#0b0b0c}
 *{box-sizing:border-box}html,body{height:100%}
 body{margin:0;overflow:hidden;background:#000;color:#fff;font:15px/1.35 Geist,"Segoe UI",system-ui,sans-serif}
-.tv{position:fixed;inset:0;overflow:hidden}
-.bars{position:absolute;inset:0;display:grid;grid-template-rows:68% 8% 24%}
-.bars div{display:flex}.bars span{flex:1}
-.still{position:absolute;inset:-4%;background:#000 center/cover no-repeat;opacity:0;transition:opacity 1.4s;animation:pan 40s ease-in-out infinite alternate}
+.tv{position:fixed;inset:0;overflow:hidden;background:#0c0c0e}
+.static{position:absolute;inset:-50%;opacity:.16;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1.4 -.2'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E");animation:jit .5s steps(4) infinite}
+.grain{opacity:.07}
+@keyframes jit{25%{transform:translate(-6%,4%)}50%{transform:translate(5%,-7%)}75%{transform:translate(-3%,-4%)}}
+.still{position:absolute;inset:-4%;background:center/cover no-repeat;opacity:0;transition:opacity 1.4s;filter:saturate(.8) contrast(1.06);animation:pan 40s ease-in-out infinite alternate}
 .still.on{opacity:1}@keyframes pan{to{transform:scale(1.08) translate(-1.5%,-1%)}}
-.shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.55),transparent 22%,transparent 52%,rgba(0,0,0,.82) 88%),radial-gradient(ellipse at center,transparent 55%,rgba(0,0,0,.55))}
-.scan{position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(0,0,0,.22) 0 1px,transparent 1px 3px);mix-blend-mode:multiply}
-.bug{position:absolute;left:28px;top:24px;display:flex;align-items:center;gap:10px;opacity:.82;filter:drop-shadow(0 2px 6px rgba(0,0,0,.6))}
+.shade{position:absolute;inset:0;background:linear-gradient(90deg,rgba(0,0,0,.82),rgba(0,0,0,.45) 45%,rgba(0,0,0,.25) 70%,rgba(0,0,0,.5)),linear-gradient(180deg,rgba(0,0,0,.5),transparent 20%,transparent 70%,rgba(0,0,0,.75)),radial-gradient(ellipse at center,transparent 55%,rgba(0,0,0,.5))}
+.scan{position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(0,0,0,.22) 0 1px,transparent 1px 3px)}
+.bug{position:absolute;left:28px;top:24px;z-index:3;display:flex;align-items:center;gap:10px;opacity:.85;filter:drop-shadow(0 2px 6px rgba(0,0,0,.6))}
 .bug svg{width:34px;height:34px}.bug b{font-weight:900;font-size:19px;letter-spacing:.04em}.bug b i{font-style:normal;color:var(--a)}
-.right{position:absolute;right:28px;top:22px;display:flex;align-items:center;gap:14px}
+.right{position:absolute;right:28px;top:22px;z-index:3;display:flex;align-items:center;gap:14px}
 .onair{font-weight:900;font-size:15px;letter-spacing:.14em;padding:6px 12px 6px 30px;border-radius:4px;background:var(--red);position:relative;
 box-shadow:0 0 0 2px rgba(255,255,255,.85),0 0 22px 4px rgba(232,32,44,.75);animation:glow 2.4s ease-in-out infinite}
 .onair::before{content:"";position:absolute;left:11px;top:50%;width:9px;height:9px;margin-top:-4.5px;border-radius:50%;background:#fff;animation:blink 1.2s steps(1) infinite}
 @keyframes glow{50%{box-shadow:0 0 0 2px rgba(255,255,255,.85),0 0 34px 8px rgba(232,32,44,.55)}}@keyframes blink{50%{opacity:.15}}
 .clock{font:500 22px/1 "Geist Mono",Consolas,monospace;letter-spacing:.04em;text-shadow:0 2px 8px rgba(0,0,0,.8)}
-.l3{position:absolute;left:28px;right:28px;bottom:112px;display:flex;align-items:flex-end;justify-content:space-between;gap:24px;flex-wrap:wrap}
-.cap{display:flex;align-items:stretch;max-width:640px;box-shadow:0 10px 30px rgba(0,0,0,.5)}
-.jp{display:grid;place-items:center;padding:0 16px;background:var(--red);font:900 26px/1 "Noto Sans JP","Yu Gothic","Meiryo",sans-serif;writing-mode:vertical-rl;letter-spacing:.06em}
-.txt{background:rgba(255,255,255,.94);color:#0b0b0c;padding:14px 20px 14px 18px}
-.txt small{display:block;font-weight:700;font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:var(--red)}
-.txt h1{margin:3px 0 2px;font-size:34px;font-weight:900;letter-spacing:-.02em;line-height:1.05}.txt h1 i{font-style:normal;color:var(--a)}
-.txt p{margin:0;font-weight:500;color:#3a3a40}
-.next{display:flex;text-decoration:none;color:#fff;box-shadow:0 10px 30px rgba(0,0,0,.5);transition:transform .15s}
-.next:hover{transform:translateY(-2px)}
-.next .k{background:#0b0b0c;padding:10px 14px;display:grid;place-items:center;text-align:center;border:2px solid var(--a);border-right:0}
-.next .k b{font:900 18px/1 "Noto Sans JP","Yu Gothic",sans-serif}.next .k span{font-size:10px;font-weight:700;letter-spacing:.2em;color:var(--a)}
-.next .v{background:var(--a);padding:10px 18px;display:flex;flex-direction:column;justify-content:center}
-.next .v small{font-size:11px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;opacity:.9}
-.next .v strong{font-size:19px;font-weight:900}
-.tick{position:absolute;left:0;right:0;bottom:36px;height:44px;display:flex;background:rgba(10,10,12,.9);border-top:2px solid var(--a);overflow:hidden}
-.tick .lab{flex:none;display:grid;place-items:center;padding:0 16px;background:var(--a);font-weight:900;letter-spacing:.12em;font-size:13px}
+.card{position:absolute;left:clamp(24px,5vw,72px);top:50%;transform:translateY(-58%);max-width:min(54vw,720px);z-index:2}
+.ep{display:inline-flex;align-items:center;gap:10px;background:#fff;color:var(--ink);font-weight:900;font-size:14px;letter-spacing:.22em;padding:6px 14px;transform:skewX(-10deg);box-shadow:5px 5px 0 var(--a);opacity:0;animation:cut .01s .5s forwards}
+.ep b{font-size:20px;letter-spacing:0;color:var(--red)}
+.card h1{margin:18px 0 0;font:italic 900 clamp(48px,7.4vw,112px)/.86 Geist,"Segoe UI",sans-serif;letter-spacing:-.045em;text-transform:uppercase}
+.card h1 span{display:block;-webkit-text-stroke:2px #000;paint-order:stroke fill;text-shadow:6px 6px 0 var(--a);opacity:0;animation:slam .45s cubic-bezier(.2,1.4,.4,1) forwards}
+.card h1 span:nth-child(1){animation-delay:.75s}.card h1 span:nth-child(2){animation-delay:1s;color:#fff}
+.card h1 span:nth-child(2) i{font-style:inherit;color:var(--a);text-shadow:6px 6px 0 #000}
+.ja{margin-top:16px;font:900 clamp(17px,1.8vw,24px)/1 "Noto Sans JP","Yu Gothic","Meiryo",sans-serif;letter-spacing:.12em;text-shadow:0 2px 10px rgba(0,0,0,.8);opacity:0;animation:cut .01s 1.4s forwards}
+.meta{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:18px;font-weight:700;font-size:14px;letter-spacing:.04em;color:#d8d8dc;text-shadow:0 2px 8px rgba(0,0,0,.9);opacity:0;animation:cut .01s 1.6s forwards}
+.meta b{font:500 15px "Geist Mono",Consolas,monospace;color:#fff}
+.meta span+span::before{content:"";display:inline-block;width:5px;height:5px;margin:0 18px 3px 0;background:var(--a);transform:rotate(45deg)}
+@keyframes cut{to{opacity:1}}
+@keyframes slam{0%{opacity:0;transform:translateX(-40px) skewX(12deg)}100%{opacity:1;transform:none}}
+.panel{position:absolute;right:clamp(24px,6vw,96px);top:50%;width:clamp(250px,27vw,390px);aspect-ratio:4/5;z-index:2;
+transform:translateY(-54%) rotate(3deg);opacity:0;animation:pop .5s 1.9s cubic-bezier(.2,1.5,.4,1) forwards}
+.frame{position:absolute;inset:0;border:5px solid var(--ink);box-shadow:0 0 0 3px #fff,14px 14px 0 rgba(0,0,0,.55);overflow:hidden;background:var(--a)}
+.frame::before{content:"";position:absolute;inset:-60%;background:repeating-conic-gradient(from 0deg at 50% 50%,rgba(255,255,255,.26) 0 2deg,transparent 2deg 9deg);animation:spin 60s linear infinite}
+.frame::after{content:"";position:absolute;inset:0;background:radial-gradient(rgba(0,0,0,.22) 1.3px,transparent 1.7px) 0 0/8px 8px;-webkit-mask:linear-gradient(0deg,#000,transparent 70%);mask:linear-gradient(0deg,#000,transparent 70%)}
+@keyframes spin{to{transform:rotate(360deg)}}
+.frame img{position:absolute;left:50%;bottom:-2%;height:96%;transform:translateX(-50%);z-index:1;filter:drop-shadow(0 0 0 #fff) drop-shadow(4px 0 0 var(--ink)) drop-shadow(-4px 0 0 var(--ink))}
+.who{position:absolute;left:-5px;bottom:-5px;z-index:2;background:var(--ink);color:#fff;font-weight:900;font-size:13px;letter-spacing:.24em;padding:6px 12px 5px 14px}
+.who i{font-style:normal;color:var(--a)}
+.bubble{position:absolute;left:-22%;top:-9%;z-index:3;max-width:74%;background:#fff;color:var(--ink);border:3px solid var(--ink);border-radius:50%/46%;padding:18px 24px;text-align:center;
+font-weight:900;font-size:clamp(14px,1.25vw,17px);line-height:1.2;transform:rotate(-6deg);box-shadow:5px 5px 0 rgba(0,0,0,.45);opacity:0;animation:pop .35s 2.5s cubic-bezier(.2,1.5,.4,1) forwards}
+.bubble::after{content:"";position:absolute;right:20%;bottom:-20px;border:12px solid transparent;border-top:20px solid var(--ink);border-bottom:0;transform:rotate(-18deg)}
+.bubble::before{content:"";position:absolute;right:calc(20% + 4px);bottom:-13px;z-index:1;border:8px solid transparent;border-top:15px solid #fff;border-bottom:0;transform:rotate(-18deg)}
+.sfx{position:absolute;right:-10%;top:-12%;z-index:3;font:900 clamp(46px,5.6vw,84px)/1 "Noto Sans JP","Yu Gothic","Meiryo",sans-serif;color:#fff;-webkit-text-stroke:3px var(--ink);paint-order:stroke fill;
+text-shadow:5px 5px 0 var(--red);transform:rotate(12deg);opacity:0;animation:don .4s 2.15s cubic-bezier(.2,1.8,.4,1) forwards}
+@keyframes pop{0%{opacity:0;scale:.7}100%{opacity:1;scale:1}}
+@keyframes don{0%{opacity:0;scale:2.2}100%{opacity:1;scale:1}}
+.tbc{position:absolute;left:clamp(24px,5vw,72px);bottom:104px;z-index:3;display:flex;align-items:center;text-decoration:none;color:#fff;filter:drop-shadow(0 8px 18px rgba(0,0,0,.6));opacity:0;animation:cut .01s 2.9s forwards;transition:transform .15s}
+.tbc:hover{transform:translateX(6px)}
+.tbc .ar{position:relative;padding:12px 58px 12px 22px;background:#fff;clip-path:polygon(0 0,calc(100% - 34px) 0,100% 50%,calc(100% - 34px) 100%,0 100%)}
+.tbc .ar::before{content:"";position:absolute;inset:3px;background:var(--ink);clip-path:polygon(0 0,calc(100% - 33px) 0,100% 50%,calc(100% - 33px) 100%,0 100%)}
+.tbc .ar span{position:relative;display:block;font:italic 900 22px/1 Geist,"Segoe UI",sans-serif;letter-spacing:-.01em}
+.tbc .ar small{position:relative;display:block;margin-top:5px;font-weight:700;font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:var(--a)}
+.tick{position:absolute;left:0;right:0;bottom:36px;height:44px;z-index:3;display:flex;background:rgba(10,10,12,.92);border-top:2px solid var(--a);overflow:hidden}
+.tick .lab{flex:none;display:flex;align-items:center;gap:8px;padding:0 16px;background:var(--red);font-weight:900;letter-spacing:.12em;font-size:13px}
+.tick .lab b{font:900 14px/1 "Noto Sans JP","Yu Gothic",sans-serif;letter-spacing:.04em}
 .tick .run{display:flex;align-items:center;white-space:nowrap;font-weight:700;font-size:15px;letter-spacing:.03em;animation:roll 38s linear infinite;padding-left:100%}
-.tick .run span{padding:0 22px}.tick .run span::after{content:"\u25c6";margin-left:44px;color:var(--a);font-size:10px;vertical-align:2px}
+.tick .run span{padding:0 22px}.tick .run span::after{content:"";display:inline-block;width:6px;height:6px;margin-left:44px;background:var(--a);transform:rotate(45deg);vertical-align:2px}
 @keyframes roll{to{transform:translateX(-100%)}}
-@media(max-width:640px){.bug b{display:none}.clock{font-size:16px}.l3{bottom:96px;left:16px;right:16px}.txt h1{font-size:24px}.jp{font-size:20px;padding:0 10px}
-.tick{bottom:24px;height:38px}.tick .run{font-size:13px}.onair{font-size:12px}}
-@media(prefers-reduced-motion:reduce){.still,.tick .run,.onair,.onair::before{animation:none}.tick .run{padding-left:16px}}
+@media(max-width:760px){.bug b{display:none}.clock{font-size:16px}.onair{font-size:12px}
+.card{top:84px;transform:none;left:20px;right:20px;max-width:none}.card h1{font-size:clamp(40px,12vw,56px);margin-top:14px}.card h1 span{-webkit-text-stroke:1.5px #000;text-shadow:4px 4px 0 var(--a)}
+.card h1 span:nth-child(2) i{text-shadow:4px 4px 0 #000}.ja{margin-top:12px}.meta{margin-top:12px;font-size:13px}
+.panel{top:auto;bottom:164px;right:22px;width:min(52vw,230px);transform:rotate(3deg)}.bubble{left:-62%;top:6%;max-width:none;width:62%;font-size:13px;padding:12px 14px}
+.sfx{font-size:44px;right:-4%;top:-14%}.tbc{bottom:84px;left:20px}.tbc .ar span{font-size:18px}.tbc .ar{padding:10px 50px 10px 18px}
+.tick{bottom:24px;height:38px}.tick .run{font-size:13px}}
+@media(max-height:560px) and (min-width:761px){.panel{width:clamp(200px,22vw,300px)}.card h1{font-size:clamp(40px,6vw,80px)}}
 </style></head><body>
 <div class="tv">
-<div class="bars"><div><span style="background:#c0c0c0"></span><span style="background:#c0c000"></span><span style="background:#00c0c0"></span><span style="background:#00c000"></span><span style="background:#c000c0"></span><span style="background:#c00000"></span><span style="background:#0000c0"></span></div>
-<div><span style="background:#0000c0"></span><span style="background:#131313"></span><span style="background:#c000c0"></span><span style="background:#131313"></span><span style="background:#00c0c0"></span><span style="background:#131313"></span><span style="background:#c0c0c0"></span></div>
-<div><span style="background:#00214c;flex:1.25"></span><span style="background:#fff;flex:1.25"></span><span style="background:#32006a;flex:1.25"></span><span style="background:#131313;flex:3"></span></div></div>
-<div class="still" id="still"></div><div class="shade"></div><div class="scan"></div>
+<div class="static"></div>
+<div class="still" id="still"></div><div class="shade"></div><div class="static grain"></div><div class="scan"></div>
 <div class="bug"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15" fill="#FF5A3C"/><path d="M17 49 L32 15 L47 49" fill="none" stroke="#fff" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M29.5 37.2 L29.5 46.3 L37.4 41.75 Z" fill="#fff" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg><b>ANI<i>KIR</i></b></div>
 <div class="right"><div class="clock" id="clock">--:--:--</div><div class="onair">ON AIR</div></div>
-<div class="l3">
-<div class="cap"><div class="jp">放送中</div><div class="txt"><small>Now airing</small><h1>Welcome to ANI<i>KIR</i></h1><p>The server is live &middot; <span id="up">on air for __UP__</span></p></div></div>
+<main class="card">
+<div class="ep">EPISODE <b>&infin;</b></div>
+<h1><span>The server</span><span><i>awakens</i></span></h1>
+<div class="ja">第&infin;話「サーバー、覚醒」</div>
+<div class="meta"><span>Runtime <b id="up">__UP__</b></span><span>Now airing on ANIKIR</span></div>
+</main>
+<aside class="panel" aria-label="KIR"><div class="frame"><img src="/kir.webp" alt="KIR"><div class="who"><i>&#9632;</i> KIR</div></div>
+<div class="sfx">ドン！</div><div class="bubble">Server's awake!<br>Come watch with me.</div></aside>
 __LINK__
-</div>
-<div class="tick"><div class="lab">LIVE</div><div class="run" id="run"><span>放送中 &middot; ANIKIR server is ON AIR</span><span>On air for <b class="upx">__UP__</b></span><span>Up next: your watch list</span><span id="show">Tonight's still: loading&hellip;</span></div></div>
+<div class="tick"><div class="lab"><b>放送中</b>LIVE</div><div class="run"><span>Now airing: ANIKIR, episode &infin;</span><span>On air for <b class="upx">__UP__</b></span><span>KIR is awake and waiting</span><span>Up next: your watch list</span><span id="show">Tonight's still: loading&hellip;</span></div></div>
 </div>
 <script>
 (function(){var up=__UPS__,t0=Date.now();
-function fmt(s){var d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60),x=Math.floor(s%60);return (d?d+'d ':'')+(d||h?h+'h ':'')+m+'m '+(d?'':x+'s')}
+function fmt(s){var d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60),x=Math.floor(s%60);return (d?d+'d ':'')+(d||h?h+'h ':'')+m+'m'+(d?'':' '+x+'s')}
 function tick(){var s=up+(Date.now()-t0)/1000,n=new Date();document.getElementById('clock').textContent=n.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
-var f='on air for '+fmt(s);document.getElementById('up').textContent=f;[].forEach.call(document.querySelectorAll('.upx'),function(e){e.textContent=fmt(s)})}
+document.getElementById('up').textContent=fmt(s);[].forEach.call(document.querySelectorAll('.upx'),function(e){e.textContent=fmt(s)})}
 tick();setInterval(tick,1000);
 fetch('https://graphql.anilist.co',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},
 body:JSON.stringify({query:'{Page(perPage:30){media(type:ANIME,sort:TRENDING_DESC,isAdult:false){bannerImage title{english romaji}}}}'})})
@@ -110,6 +143,7 @@ var m=l[Math.floor(Math.random()*Math.min(l.length,10))],im=new Image();im.onloa
 document.getElementById('show').textContent="Tonight's still: "+(m.title.english||m.title.romaji)};im.src=m.bannerImage}).catch(function(){document.getElementById('show').textContent='Technical difficulties: please stand by'})})();
 </script></body></html>"""
 STARTED = time.time()
+KIR_PIC = (config.HERE / "assets" / "kir.webp").read_bytes()
 
 
 def _uptime():
@@ -238,9 +272,11 @@ class Handler(BaseHTTPRequestHandler):
     def _static(self, path):
         if SITE_DIR is None:
             if path in ("/", "/index.html"):
-                link = (f'<a class="next" href="{config.SITE_URL}"><div class="k"><b>次回</b><span>NEXT</span></div><div class="v"><small>Up next</small><strong>Your watch list &rarr;</strong></div></a>' if config.SITE_URL else "")
+                link = (f'<a class="tbc" href="{config.SITE_URL}"><div class="ar"><span>To be continued</span><small>Your watch list</small></div></a>' if config.SITE_URL else "")
                 html = WELCOME.replace("__LINK__", link).replace("__UPS__", str(int(time.time() - STARTED))).replace("__UP__", _uptime())
                 return self._send(200, html.encode(), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
+            if path == "/kir.webp":
+                return self._send(200, KIR_PIC, "image/webp", {"Cache-Control": "public, max-age=86400"})
             return self._send(404, b"ANIKIR server: the website is on its own address.", "text/plain; charset=utf-8")
         rel = path.lstrip("/") or "index.html"
         target = (SITE_DIR / rel).resolve()
