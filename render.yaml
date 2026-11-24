@@ -2,7 +2,6 @@ services:
   - type: web
     name: anikir-api
     runtime: python
-    rootDir: server
     plan: free
     region: singapore
     buildCommand: npm install --omit=dev
