@@ -64,6 +64,8 @@ TURSO_URL = os.environ.get("ANIKIR_TURSO_URL", "").strip()
 
 TURSO_TOKEN = os.environ.get("ANIKIR_TURSO_TOKEN", "").strip()
 
+DB_SYNC = _flag("ANIKIR_DB_SYNC")
+
 
 ENV_FILE = HERE / ".env"
 

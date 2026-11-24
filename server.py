@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlparse
 import anilist
 import config
 import db
+import dbsync
 import kir_opencode as kir
 import news
 import onair
@@ -545,8 +546,10 @@ class AnikirServer:
         self.thread = threading.Thread(target=self.httpd.serve_forever, name="anikir-http", daemon=True)
         self.thread.start()
         threading.Thread(target=lambda: news.get_news(), name="anikir-news", daemon=True).start()
+        dbsync.start(Handler.log_fn)
 
     def stop(self):
+        dbsync.stop()
         if not self.httpd:
             return
         self.httpd.shutdown()

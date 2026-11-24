@@ -80,6 +80,7 @@ On Windows, `gui.py` is a control window: start and stop, users, KIR's model, da
 | `ANIKIR_SITE_URL` | Where *Open ANIKIR* leads |
 | `ANIKIR_DB` | `local` or `turso` |
 | `ANIKIR_TURSO_URL` / `ANIKIR_TURSO_TOKEN` | The Turso database |
+| `ANIKIR_DB_SYNC` | `1` with `local`: keep the PC's file in sync with Turso both ways, every minute |
 | `ANIKIR_TRUST_PROXY` | How many proxies stand in front (for the real visitor address) |
 | `ANIKIR_SECURE_COOKIE` | `1` on https |
 | `ANIKIR_OPENCODE` | `1` to start KIR with the server |

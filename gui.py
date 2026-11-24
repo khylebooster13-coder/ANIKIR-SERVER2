@@ -14,6 +14,7 @@ from tkinter import messagebox, simpledialog, ttk
 
 import config
 import db
+import dbsync
 import kir_opencode as kir
 from server import AnikirServer, lan_addresses
 
@@ -104,7 +105,7 @@ class App(tk.Tk):
         self._tick_busy = False
         self.server = AnikirServer(log=self.log)
         here = Path(__file__).resolve().parent
-        self._code_files = [here / f for f in ("server.py", "kir_opencode.py", "news.py", "db.py", "gui.py", "anilist.py")]
+        self._code_files = [here / f for f in ("server.py", "kir_opencode.py", "news.py", "db.py", "dbsync.py", "gui.py", "anilist.py")]
         self._code_mtimes = {p: p.stat().st_mtime for p in self._code_files if p.exists()}
         self._update_warned = False
         kir.set_logger(self.log)
@@ -139,6 +140,8 @@ class App(tk.Tk):
         s.configure("Accent.TButton", background=ACCENT, foreground="#ffffff", bordercolor=ACCENT)
         s.configure("Panel.TRadiobutton", background=PANEL, foreground=TEXT, indicatorcolor=CARD)
         s.map("Panel.TRadiobutton", background=[("active", PANEL)], indicatorcolor=[("selected", ACCENT)])
+        s.configure("Panel.TCheckbutton", background=PANEL, foreground=TEXT, indicatorcolor=CARD)
+        s.map("Panel.TCheckbutton", background=[("active", PANEL)], indicatorcolor=[("selected", ACCENT)])
         s.map("Accent.TButton", background=[("active", "#ff7458"), ("disabled", "#5a2a20")])
         s.configure("TEntry", foreground=TEXT, insertcolor=TEXT, padding=6)
         s.configure("Treeview", background=PANEL, fieldbackground=PANEL, foreground=TEXT, rowheight=30, borderwidth=0)
@@ -269,6 +272,9 @@ class App(tk.Tk):
         mrow.pack(fill="x", pady=(10, 0))
         for val, txt in (("local", "Local file (this PC only)"), ("turso", "Turso (online, shared with the website)")):
             ttk.Radiobutton(mrow, text=txt, value=val, variable=self.db_mode, style="Panel.TRadiobutton").pack(side="left", padx=(0, 18))
+        self.db_sync = tk.BooleanVar(value=config.DB_SYNC)
+        ttk.Checkbutton(d, text="With Local file: keep it in sync with Turso both ways (every minute)",
+                        variable=self.db_sync, style="Panel.TCheckbutton").pack(anchor="w", pady=(8, 0))
         grid = ttk.Frame(d, style="Panel.TFrame")
         grid.pack(fill="x", pady=(10, 0))
         grid.columnconfigure(1, weight=1)
@@ -282,9 +288,14 @@ class App(tk.Tk):
         brow.pack(fill="x", pady=(10, 0))
         ttk.Button(brow, text="Save and restart", style="Accent.TButton", command=self.save_db).pack(side="left")
         ttk.Button(brow, text="Test Turso", command=self.test_turso).pack(side="left", padx=(6, 0))
+        self.sync_btn = ttk.Button(brow, text="Sync now", command=self.sync_now)
+        if dbsync.enabled():
+            self.sync_btn.pack(side="left", padx=(6, 0))
         ttk.Button(brow, text="Copy this PC's accounts and lists to Turso", command=self.copy_to_turso).pack(side="left", padx=(6, 0))
         self.db_msg = ttk.Label(d, text="", style="Muted.TLabel", wraplength=900, justify="left")
         self.db_msg.pack(anchor="w", pady=(8, 0))
+        self.sync_lbl = ttk.Label(d, text="", style="Muted.TLabel", wraplength=900, justify="left")
+        self.sync_lbl.pack(anchor="w", pady=(4, 0))
         self._show_db()
 
         c3, u = self._card(root, "Users")
@@ -449,6 +460,37 @@ class App(tk.Tk):
     def _db_form(self):
         return self.db_mode.get(), self.turso_url.get().strip(), self.turso_tok.get().strip()
 
+    def _show_sync(self):
+        if not dbsync.enabled():
+            self.sync_lbl.configure(text="")
+            return
+        st = dbsync.status()
+        if st["busy"]:
+            text = "Syncing with Turso…"
+        elif st["at"] is None:
+            text = "Sync with Turso: starting…"
+        else:
+            when = datetime.fromtimestamp(st["at"]).strftime("%H:%M:%S")
+            text = (f"Last sync {when}: {st['text']}" if st["ok"] else f"Sync failed at {when}: {st['text']} (tries again every minute)")
+        self.sync_lbl.configure(text=text, style="Muted.TLabel" if st["ok"] is not False else "Err.TLabel")
+
+    def sync_now(self):
+        self.sync_lbl.configure(text="Syncing with Turso…", style="Muted.TLabel")
+        def work():
+            try:
+                dbsync.sync_now()
+            except Exception:
+                pass
+            self._later(self._show_sync)
+            self._later(self._tick_users_soon)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _tick_users_soon(self):
+        try:
+            self._tick_done(self._user_rows_now())
+        except Exception:
+            pass
+
     def test_turso(self):
         _, url, tok = self._db_form()
         if not url or not tok:
@@ -491,17 +533,23 @@ class App(tk.Tk):
 
     def save_db(self):
         mode, url, tok = self._db_form()
-        if mode == "turso" and (not url or not tok):
-            self.db_msg.configure(text="Fill in the Turso address and key, or choose Local file.")
+        sync = bool(self.db_sync.get())
+        if (mode == "turso" or sync) and (not url or not tok):
+            self.db_msg.configure(text="Fill in the Turso address and key, or choose Local file without sync.")
             return
-        if mode == db.MODE and url == config.TURSO_URL and tok == config.TURSO_TOKEN:
+        if mode == db.MODE and url == config.TURSO_URL and tok == config.TURSO_TOKEN and sync == config.DB_SYNC:
             self.db_msg.configure(text="Nothing changed.")
             return
-        if not messagebox.askyesno("ANIKIR", "Save and restart the server now?\n\n"
-                                   + ("Accounts and lists will come from Turso." if mode == "turso"
-                                      else "Accounts and lists will come from the file on this PC.")):
+        if mode == "turso":
+            what = "Accounts and lists will come from Turso."
+        elif sync:
+            what = ("Accounts and lists will come from the file on this PC, kept in sync with Turso both ways every "
+                    "minute. The first sync joins the two: accounts and titles on either side are kept.")
+        else:
+            what = "Accounts and lists will come from the file on this PC."
+        if not messagebox.askyesno("ANIKIR", "Save and restart the server now?\n\n" + what):
             return
-        config.save_env(ANIKIR_DB=mode, ANIKIR_TURSO_URL=url, ANIKIR_TURSO_TOKEN=tok)
+        config.save_env(ANIKIR_DB=mode, ANIKIR_TURSO_URL=url, ANIKIR_TURSO_TOKEN=tok, ANIKIR_DB_SYNC=int(sync))
         self.log(f"Database set to {'Turso' if mode == 'turso' else 'the local file'}. Restarting…")
         self.restart()
 
@@ -724,6 +772,7 @@ class App(tk.Tk):
                 self._later(self._tick_done, rows)
             threading.Thread(target=work, daemon=True).start()
         self.refresh_opencode()
+        self._show_sync()
         self.after(5000, self._tick)
 
     def _tick_done(self, rows):
