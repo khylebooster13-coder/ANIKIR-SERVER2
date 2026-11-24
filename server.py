@@ -160,12 +160,12 @@ function lineup(l){if(l.length<3)return;var box=document.getElementById('lineup'
 h.className='lu-h';h.innerHTML='<b>今夜</b>Tonight&#39;s lineup';row.className='lu';var wait=Math.max(0,3.1-(Date.now()-t0)/1000);
 l.forEach(function(x,i){var c=document.createElement(site?'a':'div'),t=document.createElement('span'),n=document.createElement('span'),a=x.nextAiringEpisode;
 if(site)c.href=site;c.className='lc'+(i?'':' now');c.style.setProperty('--i',i);c.style.setProperty('--d',(wait+i*.14)+'s');
-c.style.setProperty('--bn','url("'+x.bannerImage+'")');c.style.setProperty('--cv','url("'+((x.coverImage||{}).large||x.bannerImage)+'")');
+var tr=x.trailer&&x.trailer.site==='youtube'?'https://i.ytimg.com/vi/'+x.trailer.id+'/mqdefault.jpg':x.bannerImage;c.style.setProperty('--bn','url("'+tr+'")');c.style.setProperty('--cv','url("'+((x.coverImage||{}).medium||x.bannerImage)+'")');
 t.className='t';if(!i)t.textContent='NOW';else if(a){var d=new Date(a.airingAt*1000);t.textContent=DAY[d.getDay()]+' '+('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2)}else t.textContent='NEXT';
 n.className='n';n.textContent=x.title.english||x.title.romaji;c.title=n.textContent+(a?' \u00b7 episode '+a.episode:'');c.appendChild(t);c.appendChild(n);row.appendChild(c)});
 box.appendChild(h);box.appendChild(row)}
 fetch('https://graphql.anilist.co',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},
-body:JSON.stringify({query:'{Page(perPage:30){media(type:ANIME,sort:TRENDING_DESC,isAdult:false){bannerImage coverImage{large} title{english romaji} nextAiringEpisode{episode airingAt} trailer{id site}}}}'})})
+body:JSON.stringify({query:'{Page(perPage:20){media(type:ANIME,sort:TRENDING_DESC,isAdult:false){bannerImage coverImage{medium} title{english romaji} nextAiringEpisode{episode airingAt} trailer{id site}}}}'})})
 .then(function(r){return r.json()}).then(function(j){var l=j.data.Page.media.filter(function(m){return m.bannerImage});if(!l.length)return;
 var tp=l.slice(0,10),yt=tp.filter(function(x){return x.trailer&&x.trailer.site==='youtube'}),pool=yt.length?yt:tp,m=pool[Math.floor(Math.random()*pool.length)];
 function show(u){var e=document.getElementById('still');e.style.backgroundImage='url("'+u+'")';e.className='still on';document.getElementById('show').textContent="Tonight's still: "+(m.title.english||m.title.romaji)}
