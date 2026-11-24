@@ -50,7 +50,7 @@ WELCOME = """<!doctype html>
 *{box-sizing:border-box}html,body{height:100%}
 body{margin:0;overflow:hidden;background:#000;color:#fff;font:15px/1.35 Geist,"Segoe UI",system-ui,sans-serif}
 .tv{position:fixed;inset:0;overflow:hidden;background:#0c0c0e}
-.static{position:absolute;inset:-50%;opacity:.16;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1.4 -.2'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E");animation:jit .5s steps(4) infinite}
+.static{position:absolute;inset:-12%;will-change:transform;opacity:.16;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1.4 -.2'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E");animation:jit .5s steps(4) infinite}
 .grain{opacity:.07}
 @keyframes jit{25%{transform:translate(-6%,4%)}50%{transform:translate(5%,-7%)}75%{transform:translate(-3%,-4%)}}
 .still{position:absolute;inset:-1.5%;background:center/cover no-repeat;opacity:0;transition:opacity 2s cubic-bezier(.4,0,.2,1);filter:saturate(.8) contrast(1.06);animation:pan 40s ease-in-out infinite alternate}
@@ -61,9 +61,11 @@ body{margin:0;overflow:hidden;background:#000;color:#fff;font:15px/1.35 Geist,"S
 .bug svg{width:34px;height:34px}.bug b{font-weight:900;font-size:19px;letter-spacing:.04em}.bug b i{font-style:normal;color:var(--a)}
 .right{position:absolute;right:28px;top:22px;z-index:3;display:flex;align-items:center;gap:14px}
 .onair{font-weight:900;font-size:15px;letter-spacing:.14em;padding:6px 12px 6px 30px;border-radius:4px;background:var(--red);position:relative;
-box-shadow:0 0 0 2px rgba(255,255,255,.85),0 0 22px 4px rgba(232,32,44,.75);animation:glow 2.4s ease-in-out infinite}
+box-shadow:0 0 0 2px rgba(255,255,255,.85),0 0 22px 4px rgba(232,32,44,.75)}
+.onair::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:0 0 34px 10px rgba(232,32,44,.6);opacity:0;will-change:opacity;pointer-events:none;animation:halo 2.4s ease-in-out infinite}
+@keyframes halo{50%{opacity:1}}
 .onair::before{content:"";position:absolute;left:11px;top:50%;width:9px;height:9px;margin-top:-4.5px;border-radius:50%;background:#fff;animation:blink 1.2s steps(1) infinite}
-@keyframes glow{50%{box-shadow:0 0 0 2px rgba(255,255,255,.85),0 0 34px 8px rgba(232,32,44,.55)}}@keyframes blink{50%{opacity:.15}}
+@keyframes blink{50%{opacity:.15}}
 .clock{font:500 22px/1 "Geist Mono",Consolas,monospace;letter-spacing:.04em;text-shadow:0 2px 8px rgba(0,0,0,.8)}
 .card{position:absolute;left:clamp(24px,5vw,72px);top:50%;transform:translateY(-52%);max-width:min(54vw,720px);z-index:2}
 .ep{display:inline-flex;align-items:center;gap:10px;background:#fff;color:var(--ink);font-weight:900;font-size:14px;letter-spacing:.22em;padding:6px 14px;transform:skewX(-10deg);box-shadow:5px 5px 0 var(--a);opacity:0;animation:cut .01s .5s forwards}
@@ -80,7 +82,7 @@ box-shadow:0 0 0 2px rgba(255,255,255,.85),0 0 22px 4px rgba(232,32,44,.75);anim
 .panel{position:absolute;right:clamp(24px,6vw,96px);top:50%;width:clamp(250px,27vw,390px);aspect-ratio:4/5;z-index:2;
 transform:translateY(-54%) rotate(3deg);opacity:0;animation:pop .5s 1.9s cubic-bezier(.2,1.5,.4,1) forwards}
 .frame{position:absolute;inset:0;border:5px solid var(--ink);box-shadow:0 0 0 3px #fff,14px 14px 0 rgba(0,0,0,.55);overflow:hidden;background:var(--a)}
-.frame::before{content:"";position:absolute;inset:-60%;background:repeating-conic-gradient(from 0deg at 50% 50%,rgba(255,255,255,.26) 0 2deg,transparent 2deg 9deg);animation:spin 60s linear infinite}
+.frame::before{content:"";position:absolute;inset:-40%;will-change:transform;background:repeating-conic-gradient(from 0deg at 50% 50%,rgba(255,255,255,.26) 0 2deg,transparent 2deg 9deg);animation:spin 60s linear infinite}
 .frame::after{content:"";position:absolute;inset:0;background:radial-gradient(rgba(0,0,0,.22) 1.3px,transparent 1.7px) 0 0/8px 8px;-webkit-mask:linear-gradient(0deg,#000,transparent 70%);mask:linear-gradient(0deg,#000,transparent 70%)}
 @keyframes spin{to{transform:rotate(360deg)}}
 .frame img{position:absolute;left:50%;bottom:-2%;height:96%;transform:translateX(-50%);z-index:1;filter:drop-shadow(0 0 0 #fff) drop-shadow(4px 0 0 var(--ink)) drop-shadow(-4px 0 0 var(--ink))}
@@ -99,8 +101,8 @@ text-shadow:5px 5px 0 var(--red);transform:rotate(12deg);opacity:0;animation:don
 .tbc .tc::after{content:" →";color:var(--a)}
 .tbc .ar{position:relative;display:flex;align-items:center;gap:14px;padding:14px 64px 14px 16px;background:var(--a);
 clip-path:polygon(0 0,calc(100% - 38px) 0,100% 50%,calc(100% - 38px) 100%,0 100%);transition:transform .18s,background .18s}
-.tbc .ar::after{content:"";position:absolute;top:0;bottom:0;left:-40%;width:30%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.45),transparent);transform:skewX(-20deg);animation:shine 3.4s 3.4s ease-in-out infinite;pointer-events:none}
-@keyframes shine{0%{left:-40%}45%,100%{left:120%}}
+.tbc .ar::after{content:"";position:absolute;top:0;bottom:0;left:0;width:30%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.45),transparent);transform:translateX(-140%) skewX(-20deg);will-change:transform;animation:shine 3.4s 3.4s ease-in-out infinite;pointer-events:none}
+@keyframes shine{0%{transform:translateX(-140%) skewX(-20deg)}45%,100%{transform:translateX(420%) skewX(-20deg)}}
 .tbc:hover .ar,.tbc:focus-visible .ar{transform:translateX(6px);background:#ff7458}
 .tbc:focus-visible{outline:none}.tbc:focus-visible .ar{box-shadow:inset 0 0 0 3px #fff}
 .tbc .pl{flex:none;display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:#fff}
