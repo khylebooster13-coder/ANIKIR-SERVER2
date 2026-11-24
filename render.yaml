@@ -19,6 +19,8 @@ services:
         value: "1"
       - key: ANIKIR_OPENCODE
         value: "1"
+      - key: ANIKIR_SITE_URL
+        value: https://anikir.khria.tech
       - key: ANIKIR_DB
         value: turso
       - key: ANIKIR_TURSO_URL

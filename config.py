@@ -56,6 +56,8 @@ SECURE_COOKIE = _flag("ANIKIR_SECURE_COOKIE")
 
 START_OPENCODE = _flag("ANIKIR_OPENCODE")
 
+SITE_URL = os.environ.get("ANIKIR_SITE_URL", "").strip()
+
 DB_MODE = os.environ.get("ANIKIR_DB", "").strip().lower()
 
 TURSO_URL = os.environ.get("ANIKIR_TURSO_URL", "").strip()

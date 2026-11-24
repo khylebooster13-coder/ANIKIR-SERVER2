@@ -36,6 +36,41 @@ HASHED = re.compile(r"^assets/.+-[\w-]{8}\.(js|css)$")
 ZIPPABLE = ("text/", "application/json", "image/svg+xml")
 _gz_cache = {}
 _gz_lock = threading.Lock()
+WELCOME = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ANIKIR server</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23FF5A3C'/%3E%3Cpath d='M17 49 L32 15 L47 49' fill='none' stroke='%23fff' stroke-width='7.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0b0c;color:#ededef;
+font:15px/1.5 "Segoe UI",system-ui,-apple-system,sans-serif;padding:24px}
+.c{width:100%;max-width:420px;text-align:center;background:#151517;border:1px solid rgba(255,255,255,.08);
+border-top:2px solid #FF5A3C;border-radius:16px;padding:36px 28px}
+svg{width:64px;height:64px;display:block;margin:0 auto 18px}
+h1{font-size:24px;font-weight:650;margin:0 0 6px;letter-spacing:-.01em}h1 b{color:#FF5A3C;font-weight:650}
+p{margin:0;color:#9a9aa2}.st{display:inline-flex;align-items:center;gap:8px;margin:18px 0 22px;padding:6px 12px;
+border-radius:999px;background:rgba(52,168,115,.12);color:#5ed39a;font-size:13px}
+.st i{width:8px;height:8px;border-radius:50%;background:#34a873;box-shadow:0 0 0 3px rgba(52,168,115,.25)}
+a{display:inline-block;background:#FF5A3C;color:#fff;text-decoration:none;font-weight:600;padding:10px 18px;border-radius:10px}
+a:hover{background:#ff7458}small{display:block;margin-top:18px;color:#686870;font-size:12px}
+</style></head><body><main class="c">
+<svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15" fill="#FF5A3C"/><path d="M17 49 L32 15 L47 49" fill="none" stroke="#fff" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M29.5 37.2 L29.5 46.3 L37.4 41.75 Z" fill="#fff" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>
+<h1>Welcome to ANI<b>KIR</b></h1><p>The ANIKIR server is running.</p>
+<div class="st"><i></i>Online</div><br>
+__LINK__
+<small>Up for __UP__</small>
+</main></body></html>"""
+STARTED = time.time()
+
+
+def _uptime():
+    s = int(time.time() - STARTED)
+    d, s = divmod(s, 86400)
+    h, s = divmod(s, 3600)
+    m = s // 60
+    return f"{d}d {h}h" if d else f"{h}h {m}m" if h else f"{m} min"
+
+
 _fail_lock = threading.Lock()
 _share_lock = threading.Lock()
 _shares = {}
@@ -153,6 +188,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _static(self, path):
         if SITE_DIR is None:
+            if path in ("/", "/index.html"):
+                link = (f'<a href="{config.SITE_URL}">Open ANIKIR</a>' if config.SITE_URL else "")
+                html = WELCOME.replace("__LINK__", link).replace("__UP__", _uptime())
+                return self._send(200, html.encode(), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
             return self._send(404, b"ANIKIR server: the website is on its own address.", "text/plain; charset=utf-8")
         rel = path.lstrip("/") or "index.html"
         target = (SITE_DIR / rel).resolve()
