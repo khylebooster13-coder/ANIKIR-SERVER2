@@ -38,28 +38,77 @@ _gz_cache = {}
 _gz_lock = threading.Lock()
 WELCOME = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ANIKIR server</title>
+<title>ANIKIR · ON AIR</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23FF5A3C'/%3E%3Cpath d='M17 49 L32 15 L47 49' fill='none' stroke='%23fff' stroke-width='7.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@500;700;900&family=Geist+Mono:wght@500&family=Noto+Sans+JP:wght@900&text=%E6%94%BE%E9%80%81%E4%B8%AD%E6%AC%A1%E5%9B%9E%E7%94%9F%E6%94%BE%E9%80%81&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:dark}*{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0b0c;color:#ededef;
-font:15px/1.5 "Segoe UI",system-ui,-apple-system,sans-serif;padding:24px}
-.c{width:100%;max-width:420px;text-align:center;background:#151517;border:1px solid rgba(255,255,255,.08);
-border-top:2px solid #FF5A3C;border-radius:16px;padding:36px 28px}
-svg{width:64px;height:64px;display:block;margin:0 auto 18px}
-h1{font-size:24px;font-weight:650;margin:0 0 6px;letter-spacing:-.01em}h1 b{color:#FF5A3C;font-weight:650}
-p{margin:0;color:#9a9aa2}.st{display:inline-flex;align-items:center;gap:8px;margin:18px 0 22px;padding:6px 12px;
-border-radius:999px;background:rgba(52,168,115,.12);color:#5ed39a;font-size:13px}
-.st i{width:8px;height:8px;border-radius:50%;background:#34a873;box-shadow:0 0 0 3px rgba(52,168,115,.25)}
-a{display:inline-block;background:#FF5A3C;color:#fff;text-decoration:none;font-weight:600;padding:10px 18px;border-radius:10px}
-a:hover{background:#ff7458}small{display:block;margin-top:18px;color:#686870;font-size:12px}
-</style></head><body><main class="c">
-<svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15" fill="#FF5A3C"/><path d="M17 49 L32 15 L47 49" fill="none" stroke="#fff" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M29.5 37.2 L29.5 46.3 L37.4 41.75 Z" fill="#fff" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>
-<h1>Welcome to ANI<b>KIR</b></h1><p>The ANIKIR server is running.</p>
-<div class="st"><i></i>Online</div><br>
+:root{color-scheme:dark;--a:#FF5A3C;--red:#e8202c}
+*{box-sizing:border-box}html,body{height:100%}
+body{margin:0;overflow:hidden;background:#000;color:#fff;font:15px/1.35 Geist,"Segoe UI",system-ui,sans-serif}
+.tv{position:fixed;inset:0;overflow:hidden}
+.bars{position:absolute;inset:0;display:grid;grid-template-rows:68% 8% 24%}
+.bars div{display:flex}.bars span{flex:1}
+.still{position:absolute;inset:-4%;background:#000 center/cover no-repeat;opacity:0;transition:opacity 1.4s;animation:pan 40s ease-in-out infinite alternate}
+.still.on{opacity:1}@keyframes pan{to{transform:scale(1.08) translate(-1.5%,-1%)}}
+.shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.55),transparent 22%,transparent 52%,rgba(0,0,0,.82) 88%),radial-gradient(ellipse at center,transparent 55%,rgba(0,0,0,.55))}
+.scan{position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(0,0,0,.22) 0 1px,transparent 1px 3px);mix-blend-mode:multiply}
+.bug{position:absolute;left:28px;top:24px;display:flex;align-items:center;gap:10px;opacity:.82;filter:drop-shadow(0 2px 6px rgba(0,0,0,.6))}
+.bug svg{width:34px;height:34px}.bug b{font-weight:900;font-size:19px;letter-spacing:.04em}.bug b i{font-style:normal;color:var(--a)}
+.right{position:absolute;right:28px;top:22px;display:flex;align-items:center;gap:14px}
+.onair{font-weight:900;font-size:15px;letter-spacing:.14em;padding:6px 12px 6px 30px;border-radius:4px;background:var(--red);position:relative;
+box-shadow:0 0 0 2px rgba(255,255,255,.85),0 0 22px 4px rgba(232,32,44,.75);animation:glow 2.4s ease-in-out infinite}
+.onair::before{content:"";position:absolute;left:11px;top:50%;width:9px;height:9px;margin-top:-4.5px;border-radius:50%;background:#fff;animation:blink 1.2s steps(1) infinite}
+@keyframes glow{50%{box-shadow:0 0 0 2px rgba(255,255,255,.85),0 0 34px 8px rgba(232,32,44,.55)}}@keyframes blink{50%{opacity:.15}}
+.clock{font:500 22px/1 "Geist Mono",Consolas,monospace;letter-spacing:.04em;text-shadow:0 2px 8px rgba(0,0,0,.8)}
+.l3{position:absolute;left:28px;right:28px;bottom:112px;display:flex;align-items:flex-end;justify-content:space-between;gap:24px;flex-wrap:wrap}
+.cap{display:flex;align-items:stretch;max-width:640px;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+.jp{display:grid;place-items:center;padding:0 16px;background:var(--red);font:900 26px/1 "Noto Sans JP","Yu Gothic","Meiryo",sans-serif;writing-mode:vertical-rl;letter-spacing:.06em}
+.txt{background:rgba(255,255,255,.94);color:#0b0b0c;padding:14px 20px 14px 18px}
+.txt small{display:block;font-weight:700;font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:var(--red)}
+.txt h1{margin:3px 0 2px;font-size:34px;font-weight:900;letter-spacing:-.02em;line-height:1.05}.txt h1 i{font-style:normal;color:var(--a)}
+.txt p{margin:0;font-weight:500;color:#3a3a40}
+.next{display:flex;text-decoration:none;color:#fff;box-shadow:0 10px 30px rgba(0,0,0,.5);transition:transform .15s}
+.next:hover{transform:translateY(-2px)}
+.next .k{background:#0b0b0c;padding:10px 14px;display:grid;place-items:center;text-align:center;border:2px solid var(--a);border-right:0}
+.next .k b{font:900 18px/1 "Noto Sans JP","Yu Gothic",sans-serif}.next .k span{font-size:10px;font-weight:700;letter-spacing:.2em;color:var(--a)}
+.next .v{background:var(--a);padding:10px 18px;display:flex;flex-direction:column;justify-content:center}
+.next .v small{font-size:11px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;opacity:.9}
+.next .v strong{font-size:19px;font-weight:900}
+.tick{position:absolute;left:0;right:0;bottom:36px;height:44px;display:flex;background:rgba(10,10,12,.9);border-top:2px solid var(--a);overflow:hidden}
+.tick .lab{flex:none;display:grid;place-items:center;padding:0 16px;background:var(--a);font-weight:900;letter-spacing:.12em;font-size:13px}
+.tick .run{display:flex;align-items:center;white-space:nowrap;font-weight:700;font-size:15px;letter-spacing:.03em;animation:roll 38s linear infinite;padding-left:100%}
+.tick .run span{padding:0 22px}.tick .run span::after{content:"\u25c6";margin-left:44px;color:var(--a);font-size:10px;vertical-align:2px}
+@keyframes roll{to{transform:translateX(-100%)}}
+@media(max-width:640px){.bug b{display:none}.clock{font-size:16px}.l3{bottom:96px;left:16px;right:16px}.txt h1{font-size:24px}.jp{font-size:20px;padding:0 10px}
+.tick{bottom:24px;height:38px}.tick .run{font-size:13px}.onair{font-size:12px}}
+@media(prefers-reduced-motion:reduce){.still,.tick .run,.onair,.onair::before{animation:none}.tick .run{padding-left:16px}}
+</style></head><body>
+<div class="tv">
+<div class="bars"><div><span style="background:#c0c0c0"></span><span style="background:#c0c000"></span><span style="background:#00c0c0"></span><span style="background:#00c000"></span><span style="background:#c000c0"></span><span style="background:#c00000"></span><span style="background:#0000c0"></span></div>
+<div><span style="background:#0000c0"></span><span style="background:#131313"></span><span style="background:#c000c0"></span><span style="background:#131313"></span><span style="background:#00c0c0"></span><span style="background:#131313"></span><span style="background:#c0c0c0"></span></div>
+<div><span style="background:#00214c;flex:1.25"></span><span style="background:#fff;flex:1.25"></span><span style="background:#32006a;flex:1.25"></span><span style="background:#131313;flex:3"></span></div></div>
+<div class="still" id="still"></div><div class="shade"></div><div class="scan"></div>
+<div class="bug"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15" fill="#FF5A3C"/><path d="M17 49 L32 15 L47 49" fill="none" stroke="#fff" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M29.5 37.2 L29.5 46.3 L37.4 41.75 Z" fill="#fff" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg><b>ANI<i>KIR</i></b></div>
+<div class="right"><div class="clock" id="clock">--:--:--</div><div class="onair">ON AIR</div></div>
+<div class="l3">
+<div class="cap"><div class="jp">放送中</div><div class="txt"><small>Now airing</small><h1>Welcome to ANI<i>KIR</i></h1><p>The server is live &middot; <span id="up">on air for __UP__</span></p></div></div>
 __LINK__
-<small>Up for __UP__</small>
-</main></body></html>"""
+</div>
+<div class="tick"><div class="lab">LIVE</div><div class="run" id="run"><span>放送中 &middot; ANIKIR server is ON AIR</span><span>On air for <b class="upx">__UP__</b></span><span>Up next: your watch list</span><span id="show">Tonight's still: loading&hellip;</span></div></div>
+</div>
+<script>
+(function(){var up=__UPS__,t0=Date.now();
+function fmt(s){var d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60),x=Math.floor(s%60);return (d?d+'d ':'')+(d||h?h+'h ':'')+m+'m '+(d?'':x+'s')}
+function tick(){var s=up+(Date.now()-t0)/1000,n=new Date();document.getElementById('clock').textContent=n.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
+var f='on air for '+fmt(s);document.getElementById('up').textContent=f;[].forEach.call(document.querySelectorAll('.upx'),function(e){e.textContent=fmt(s)})}
+tick();setInterval(tick,1000);
+fetch('https://graphql.anilist.co',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},
+body:JSON.stringify({query:'{Page(perPage:30){media(type:ANIME,sort:TRENDING_DESC,isAdult:false){bannerImage title{english romaji}}}}'})})
+.then(function(r){return r.json()}).then(function(j){var l=j.data.Page.media.filter(function(m){return m.bannerImage});if(!l.length)return;
+var m=l[Math.floor(Math.random()*Math.min(l.length,10))],im=new Image();im.onload=function(){var e=document.getElementById('still');e.style.backgroundImage='url('+m.bannerImage+')';e.className='still on';
+document.getElementById('show').textContent="Tonight's still: "+(m.title.english||m.title.romaji)};im.src=m.bannerImage}).catch(function(){document.getElementById('show').textContent='Technical difficulties: please stand by'})})();
+</script></body></html>"""
 STARTED = time.time()
 
 
@@ -189,8 +238,8 @@ class Handler(BaseHTTPRequestHandler):
     def _static(self, path):
         if SITE_DIR is None:
             if path in ("/", "/index.html"):
-                link = (f'<a href="{config.SITE_URL}">Open ANIKIR</a>' if config.SITE_URL else "")
-                html = WELCOME.replace("__LINK__", link).replace("__UP__", _uptime())
+                link = (f'<a class="next" href="{config.SITE_URL}"><div class="k"><b>次回</b><span>NEXT</span></div><div class="v"><small>Up next</small><strong>Your watch list &rarr;</strong></div></a>' if config.SITE_URL else "")
+                html = WELCOME.replace("__LINK__", link).replace("__UPS__", str(int(time.time() - STARTED))).replace("__UP__", _uptime())
                 return self._send(200, html.encode(), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
             return self._send(404, b"ANIKIR server: the website is on its own address.", "text/plain; charset=utf-8")
         rel = path.lstrip("/") or "index.html"
