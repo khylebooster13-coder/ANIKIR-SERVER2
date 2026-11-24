@@ -19,6 +19,7 @@ import config
 import db
 import kir_opencode as kir
 import news
+import onair
 
 news.init(db.DATA_DIR)
 anilist.init(db.DATA_DIR)
@@ -151,27 +152,36 @@ __LINK__
 <div class="tick"><div class="lab"><b>放送中</b>LIVE</div><div class="run"><span>Now airing: ANIKIR, episode &infin;</span><span>On air for <b class="upx">__UP__</b></span><span>KIR is awake and waiting</span><span>Up next: your watch list</span><span id="show">Tonight's still: loading&hellip;</span></div></div>
 </div>
 <script>
-(function(){var up=__UPS__,t0=Date.now(),site="__SITE__";
+(function(){var up=__UPS__,t0=Date.now(),site="__SITE__",PRE=__PRE__,LIVE=10000,DAY=['SUN','MON','TUE','WED','THU','FRI','SAT'];
 function fmt(s){var d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60),x=Math.floor(s%60);return (d?d+'d ':'')+(d||h?h+'h ':'')+m+'m'+(d?'':' '+x+'s')}
 function tick(){var s=up+(Date.now()-t0)/1000,n=new Date();document.getElementById('clock').textContent=n.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
 document.getElementById('up').textContent=fmt(s);[].forEach.call(document.querySelectorAll('.upx'),function(e){e.textContent=fmt(s)})}
 tick();setInterval(tick,1000);
-function lineup(l){if(l.length<3)return;var box=document.getElementById('lineup'),h=document.createElement('div'),row=document.createElement('div'),DAY=['SUN','MON','TUE','WED','THU','FRI','SAT'];
-h.className='lu-h';h.innerHTML='<b>今夜</b>Tonight&#39;s lineup';row.className='lu';var wait=Math.max(0,3.1-(Date.now()-t0)/1000);
-l.forEach(function(x,i){var c=document.createElement(site?'a':'div'),t=document.createElement('span'),n=document.createElement('span'),a=x.nextAiringEpisode;
+function still(u,title){var old=document.getElementById('still'),e=document.createElement('div');e.className='still';e.style.backgroundImage='url("'+u+'")';
+old.parentNode.insertBefore(e,old.nextSibling);old.removeAttribute('id');e.id='still';requestAnimationFrame(function(){requestAnimationFrame(function(){e.className='still on'})});
+if(old.classList.contains('on'))setTimeout(function(){old.remove()},1500);else old.remove();document.getElementById('show').textContent="Tonight's still: "+title}
+function cards(l){if(l.length<3)return;var box=document.getElementById('lineup'),row=document.createElement('div'),wait=Math.max(0,3.1-(Date.now()-t0)/1000),now=Date.now()/1000;
+if(!box.firstChild){var h=document.createElement('div');h.className='lu-h';h.innerHTML='<b>今夜</b>Tonight&#39;s lineup';box.appendChild(h)}
+row.className='lu';l.forEach(function(x,i){var c=document.createElement(site?'a':'div'),t=document.createElement('span'),n=document.createElement('span');
 if(site)c.href=site;c.className='lc'+(i?'':' now');c.style.setProperty('--i',i);c.style.setProperty('--d',(wait+i*.14)+'s');
-var tr=x.trailer&&x.trailer.site==='youtube'?'https://i.ytimg.com/vi/'+x.trailer.id+'/mqdefault.jpg':x.bannerImage;c.style.setProperty('--bn','url("'+tr+'")');c.style.setProperty('--cv','url("'+((x.coverImage||{}).medium||x.bannerImage)+'")');
-t.className='t';if(!i)t.textContent='NOW';else if(a){var d=new Date(a.airingAt*1000);t.textContent=DAY[d.getDay()]+' '+('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2)}else t.textContent='NEXT';
-n.className='n';n.textContent=x.title.english||x.title.romaji;c.title=n.textContent+(a?' \u00b7 episode '+a.episode:'');c.appendChild(t);c.appendChild(n);row.appendChild(c)});
-box.appendChild(h);box.appendChild(row)}
+c.style.setProperty('--bn','url("'+x.bn+'")');c.style.setProperty('--cv','url("'+x.cv+'")');
+t.className='t';if(!i)t.textContent='NOW';else if(x.at&&x.at>now){var d=new Date(x.at*1000);t.textContent=DAY[d.getDay()]+' '+('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2)}else t.textContent='NEXT';
+n.className='n';n.textContent=x.title;c.title=x.title+(x.ep&&x.at>now?' \u00b7 episode '+x.ep:'');c.appendChild(t);c.appendChild(n);row.appendChild(c)});
+var o=box.querySelector('.lu');if(o)o.remove();box.appendChild(row)}
+function yt(x,s){return x.trailer&&x.trailer.site==='youtube'?'https://i.ytimg.com/vi/'+x.trailer.id+'/'+s+'.jpg':null}
+function name(x){return x.title.english||x.title.romaji}
+if(PRE&&PRE.still){var im=new Image();im.onload=function(){still(PRE.still.u,PRE.still.title)};im.src=PRE.still.u;cards(PRE.cards||[])}
+function at(fn){var w=PRE?t0+LIVE-Date.now():0;w>0?setTimeout(fn,w):fn()}
 fetch('https://graphql.anilist.co',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},
 body:JSON.stringify({query:'{Page(perPage:20){media(type:ANIME,sort:TRENDING_DESC,isAdult:false){bannerImage coverImage{medium} title{english romaji} nextAiringEpisode{episode airingAt} trailer{id site}}}}'})})
 .then(function(r){return r.json()}).then(function(j){var l=j.data.Page.media.filter(function(m){return m.bannerImage});if(!l.length)return;
-var tp=l.slice(0,10),yt=tp.filter(function(x){return x.trailer&&x.trailer.site==='youtube'}),pool=yt.length?yt:tp,m=pool[Math.floor(Math.random()*pool.length)];
-function show(u){var e=document.getElementById('still');e.style.backgroundImage='url("'+u+'")';e.className='still on';document.getElementById('show').textContent="Tonight's still: "+(m.title.english||m.title.romaji)}
-function ban(){var b=new Image();b.onload=function(){show(m.bannerImage)};b.src=m.bannerImage}
-if(m.trailer&&m.trailer.site==='youtube'){var y=new Image(),u='https://i.ytimg.com/vi/'+m.trailer.id+'/maxresdefault.jpg';y.onload=function(){y.naturalWidth>=1000?show(u):ban()};y.onerror=ban;y.src=u}else ban();
-lineup(l.filter(function(x){return x!==m}).slice(0,3))}).catch(function(){document.getElementById('show').textContent='Technical difficulties: please stand by'})})();
+var tp=l.slice(0,10),ys=tp.filter(function(x){return yt(x,'x')}),pool=ys.length?ys:tp,m=pool[Math.floor(Math.random()*pool.length)];
+var live=l.filter(function(x){return x!==m}).slice(0,3).map(function(x){var a=x.nextAiringEpisode||{};return {title:name(x),bn:yt(x,'mqdefault')||x.bannerImage,cv:(x.coverImage||{}).medium||x.bannerImage,at:a.airingAt,ep:a.episode}});
+var pics=live.map(function(x){var i=new Image();i.src=x.bn;return i});
+function go(u){at(function(){still(u,name(m));cards(live)})}
+function ban(){var b=new Image();b.onload=function(){go(m.bannerImage)};b.src=m.bannerImage}
+var u=yt(m,'maxresdefault');if(u){var y=new Image();y.onload=function(){y.naturalWidth>=1000?go(u):ban()};y.onerror=ban;y.src=u}else ban()})
+.catch(function(){if(!PRE)document.getElementById('show').textContent='Technical difficulties: please stand by'})})();
 </script></body></html>"""
 STARTED = time.time()
 KIR_PIC = (config.HERE / "assets" / "kir.webp").read_bytes()
@@ -304,8 +314,14 @@ class Handler(BaseHTTPRequestHandler):
         if SITE_DIR is None:
             if path in ("/", "/index.html"):
                 link = (f'<a class="tbc" href="{config.SITE_URL}" aria-label="Open ANIKIR"><span class="tc">To be continued</span><div class="ar"><i class="pl"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4l14 8-14 8z"/></svg></i><div><span>Open ANIKIR</span><small>Your watch list</small></div></div></a>' if config.SITE_URL else "")
-                html = WELCOME.replace("__SITE__", config.SITE_URL.replace(chr(34), "")).replace("__LINK__", link).replace("__UPS__", str(int(time.time() - STARTED))).replace("__UP__", _uptime())
+                pre = json.dumps(onair.load()).replace("</", "<" + chr(92) + "/")
+                html = WELCOME.replace("__PRE__", pre).replace("__SITE__", config.SITE_URL.replace(chr(34), "")).replace("__LINK__", link).replace("__UPS__", str(int(time.time() - STARTED))).replace("__UP__", _uptime())
                 return self._send(200, html.encode(), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
+            if path.startswith("/onair/"):
+                pic = onair.picture(path[7:])
+                if pic is None:
+                    return self._send(404, b"Not found", "text/plain")
+                return self._send(200, pic, "image/jpeg", {"Cache-Control": "public, max-age=86400"})
             if path == "/kir.webp":
                 return self._send(200, KIR_PIC, "image/webp", {"Cache-Control": "public, max-age=86400"})
             return self._send(404, b"ANIKIR server: the website is on its own address.", "text/plain; charset=utf-8")
