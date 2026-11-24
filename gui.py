@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from tkinter import messagebox, simpledialog, ttk
 
+import config
 import db
 import kir_opencode as kir
 from server import AnikirServer, lan_addresses
@@ -136,6 +137,8 @@ class App(tk.Tk):
         s.configure("TButton", background=CARD, foreground=TEXT, borderwidth=1, padding=(12, 6), relief="flat")
         s.map("TButton", background=[("active", "#26262a"), ("disabled", PANEL)], foreground=[("disabled", FAINT)])
         s.configure("Accent.TButton", background=ACCENT, foreground="#ffffff", bordercolor=ACCENT)
+        s.configure("Panel.TRadiobutton", background=PANEL, foreground=TEXT, indicatorcolor=CARD)
+        s.map("Panel.TRadiobutton", background=[("active", PANEL)], indicatorcolor=[("selected", ACCENT)])
         s.map("Accent.TButton", background=[("active", "#ff7458"), ("disabled", "#5a2a20")])
         s.configure("TEntry", foreground=TEXT, insertcolor=TEXT, padding=6)
         s.configure("Treeview", background=PANEL, fieldbackground=PANEL, foreground=TEXT, rowheight=30, borderwidth=0)
@@ -256,6 +259,33 @@ class App(tk.Tk):
         self.oc_btn.pack(side="left")
         self.oc_install = ttk.Button(orow, text="Install OpenCode", command=self.install_opencode)
         self.oc_install.pack(side="left", padx=(8, 0))
+
+        cdb, d = self._card(root, "Database")
+        cdb.pack(fill="x", pady=(12, 0))
+        self.db_now = ttk.Label(d, text="", style="Muted.TLabel", wraplength=900, justify="left")
+        self.db_now.pack(anchor="w")
+        self.db_mode = tk.StringVar(value=db.MODE)
+        mrow = ttk.Frame(d, style="Panel.TFrame")
+        mrow.pack(fill="x", pady=(10, 0))
+        for val, txt in (("local", "Local file (this PC only)"), ("turso", "Turso (online, shared with the website)")):
+            ttk.Radiobutton(mrow, text=txt, value=val, variable=self.db_mode, style="Panel.TRadiobutton").pack(side="left", padx=(0, 18))
+        grid = ttk.Frame(d, style="Panel.TFrame")
+        grid.pack(fill="x", pady=(10, 0))
+        grid.columnconfigure(1, weight=1)
+        self.turso_url = tk.StringVar(value=config.TURSO_URL)
+        self.turso_tok = tk.StringVar(value=config.TURSO_TOKEN)
+        ttk.Label(grid, text="Turso address", style="Muted.TLabel").grid(row=0, column=0, sticky="w", padx=(0, 10), pady=3)
+        ttk.Entry(grid, textvariable=self.turso_url).grid(row=0, column=1, sticky="ew", pady=3)
+        ttk.Label(grid, text="Turso key", style="Muted.TLabel").grid(row=1, column=0, sticky="w", padx=(0, 10), pady=3)
+        ttk.Entry(grid, textvariable=self.turso_tok, show="•").grid(row=1, column=1, sticky="ew", pady=3)
+        brow = ttk.Frame(d, style="Panel.TFrame")
+        brow.pack(fill="x", pady=(10, 0))
+        ttk.Button(brow, text="Save and restart", style="Accent.TButton", command=self.save_db).pack(side="left")
+        ttk.Button(brow, text="Test Turso", command=self.test_turso).pack(side="left", padx=(6, 0))
+        ttk.Button(brow, text="Copy this PC's accounts and lists to Turso", command=self.copy_to_turso).pack(side="left", padx=(6, 0))
+        self.db_msg = ttk.Label(d, text="", style="Muted.TLabel", wraplength=900, justify="left")
+        self.db_msg.pack(anchor="w", pady=(8, 0))
+        self._show_db()
 
         c3, u = self._card(root, "Users")
         c3.pack(fill="both", expand=True, pady=(12, 0))
@@ -407,6 +437,73 @@ class App(tk.Tk):
         self.port_entry.configure(state="disabled" if on else "normal")
         self._render_links()
         self.refresh_opencode()
+
+    def _show_db(self):
+        where = "Turso, online and shared with the website" if db.MODE == "turso" else "a file on this PC"
+        self.db_now.configure(text=f"Accounts and lists are kept in {where}: {db.WHERE}. "
+                                   "Changing this saves it to server/.env and restarts the window.")
+        if db.ERROR:
+            self.db_msg.configure(text=f"Turso isn't working: {db.ERROR} Fix the address or key below, or choose Local file.",
+                                  style="Err.TLabel")
+
+    def _db_form(self):
+        return self.db_mode.get(), self.turso_url.get().strip(), self.turso_tok.get().strip()
+
+    def test_turso(self):
+        _, url, tok = self._db_form()
+        if not url or not tok:
+            self.db_msg.configure(text="Fill in the Turso address and key first.")
+            return
+        self.db_msg.configure(text="Testing Turso…")
+        def work():
+            try:
+                n = db.turso_test(url, tok)
+                msg = f"Turso works. It has {n} account{'' if n == 1 else 's'}."
+            except Exception as e:
+                msg = f"Turso didn't work: {e}"
+            self._later(lambda: self.db_msg.configure(text=msg))
+        threading.Thread(target=work, daemon=True).start()
+
+    def copy_to_turso(self):
+        _, url, tok = self._db_form()
+        if not url or not tok:
+            self.db_msg.configure(text="Fill in the Turso address and key first.")
+            return
+        if not messagebox.askyesno("ANIKIR", "Copy every account and list on this PC into Turso?\n\n"
+                                   "Use this once, when you first switch to Turso."):
+            return
+        self.db_msg.configure(text="Copying to Turso…")
+        def work(force=False):
+            try:
+                c = db.copy_local_to_turso(url, tok, force=force)
+                msg = f"Copied to Turso: {c['users']} accounts, {c['user_data']} lists."
+            except db.UserError as e:
+                if "already has accounts" in str(e):
+                    self._later(lambda: messagebox.askyesno("ANIKIR", str(e).replace(" with --force", "") + "\n\nCopy anyway?")
+                                and threading.Thread(target=work, args=(True,), daemon=True).start())
+                    msg = "Turso already has accounts."
+                else:
+                    msg = str(e)
+            except Exception as e:
+                msg = f"Copy failed: {e}"
+            self._later(lambda: self.db_msg.configure(text=msg))
+        threading.Thread(target=work, daemon=True).start()
+
+    def save_db(self):
+        mode, url, tok = self._db_form()
+        if mode == "turso" and (not url or not tok):
+            self.db_msg.configure(text="Fill in the Turso address and key, or choose Local file.")
+            return
+        if mode == db.MODE and url == config.TURSO_URL and tok == config.TURSO_TOKEN:
+            self.db_msg.configure(text="Nothing changed.")
+            return
+        if not messagebox.askyesno("ANIKIR", "Save and restart the server now?\n\n"
+                                   + ("Accounts and lists will come from Turso." if mode == "turso"
+                                      else "Accounts and lists will come from the file on this PC.")):
+            return
+        config.save_env(ANIKIR_DB=mode, ANIKIR_TURSO_URL=url, ANIKIR_TURSO_TOKEN=tok)
+        self.log(f"Database set to {'Turso' if mode == 'turso' else 'the local file'}. Restarting…")
+        self.restart()
 
     def _later(self, fn, *args):
         self.uiq.put((fn, args))

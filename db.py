@@ -1,23 +1,130 @@
+import base64
 import hashlib
 import hmac
 import json
-import os
 import re
 import secrets
 import sqlite3
 import threading
 import time
+import urllib.error
+import urllib.request
 import config
 
 DATA_DIR = config.DATA_DIR
 DB_PATH = DATA_DIR / "anikir.db"
 SESSION_DAYS = 30
 USERNAME_RE = re.compile(r"^[a-zA-Z0-9_.-]{3,32}$")
+MODE = "turso" if config.TURSO_URL and config.TURSO_TOKEN and config.DB_MODE in ("", "turso") else "local"
+WHERE = "Turso (" + re.sub(r"^\w+://", "", config.TURSO_URL) + ")" if MODE == "turso" else str(DB_PATH)
 
 _lock = threading.Lock()
+_tok_cache = {}
+TOKEN_CACHE_SECS = 30
+
+
+class _Row(dict):
+    pass
+
+
+class _Cur:
+    def __init__(self, rows, lastrowid=None, rowcount=0):
+        self.rows, self.lastrowid, self.rowcount = rows, lastrowid, rowcount
+
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
+    def fetchall(self):
+        return self.rows
+
+    def __iter__(self):
+        return iter(self.rows)
+
+
+def _arg(v):
+    if v is None:
+        return {"type": "null"}
+    if isinstance(v, bool):
+        return {"type": "integer", "value": str(int(v))}
+    if isinstance(v, int):
+        return {"type": "integer", "value": str(v)}
+    if isinstance(v, float):
+        return {"type": "float", "value": v}
+    if isinstance(v, (bytes, bytearray)):
+        return {"type": "blob", "base64": base64.b64encode(bytes(v)).decode()}
+    return {"type": "text", "value": str(v)}
+
+
+def _val(v):
+    t = v.get("type")
+    if t == "null":
+        return None
+    if t == "integer":
+        return int(v["value"])
+    if t == "float":
+        return float(v["value"])
+    if t == "blob":
+        return base64.b64decode(v.get("base64") or "")
+    return v.get("value")
+
+
+class _Turso:
+    def __init__(self, url, token):
+        host = re.sub(r"^(libsql|https?|wss?)://", "", url.strip()).rstrip("/")
+        scheme = "http" if url.startswith("http://") else "https"
+        self.endpoint = f"{scheme}://{host}/v2/pipeline"
+        self.token = token
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, params=()):
+        return self.run([(sql, params)])[0]
+
+    def executescript(self, script):
+        self.run([(s.strip(), ()) for s in script.split(";") if s.strip()])
+
+    def run(self, stmts):
+        body = {"requests": [{"type": "execute", "stmt": {"sql": sql, "args": [_arg(p) for p in params]}}
+                             for sql, params in stmts] + [{"type": "close"}]}
+        data = json.dumps(body).encode()
+        for attempt in range(4):
+            req = urllib.request.Request(self.endpoint, data=data, headers={
+                "Authorization": "Bearer " + self.token, "Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=20) as r:
+                    reply = json.loads(r.read())
+                break
+            except urllib.error.HTTPError as e:
+                if e.code in (401, 403):
+                    raise sqlite3.OperationalError("Turso refused the key (check ANIKIR_TURSO_TOKEN).")
+                if attempt == 3 or e.code < 500:
+                    raise sqlite3.OperationalError(f"Turso answered {e.code}.")
+            except (urllib.error.URLError, TimeoutError, OSError):
+                if attempt == 3:
+                    raise sqlite3.OperationalError("Can't reach Turso.")
+            time.sleep(1 + attempt)
+        out = []
+        for res in reply.get("results", [])[: len(stmts)]:
+            if res.get("type") == "error":
+                msg = (res.get("error") or {}).get("message", "database error")
+                if "UNIQUE" in msg or "CONSTRAINT" in msg.upper():
+                    raise sqlite3.IntegrityError(msg)
+                raise sqlite3.OperationalError(msg)
+            r = res["response"]["result"]
+            cols = [c.get("name") for c in r.get("cols", [])]
+            rows = [_Row(zip(cols, [_val(v) for v in row])) for row in r.get("rows", [])]
+            last = r.get("last_insert_rowid")
+            out.append(_Cur(rows, int(last) if last not in (None, "") else None, r.get("affected_row_count") or 0))
+        return out
 
 
 def _connect():
+    if MODE == "turso":
+        return _Turso(config.TURSO_URL, config.TURSO_TOKEN)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=10)
     con.row_factory = sqlite3.Row
@@ -28,36 +135,40 @@ def _connect():
 
 _con = _connect()
 
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  display_name TEXT NOT NULL,
+  pw_salt TEXT NOT NULL,
+  pw_hash TEXT NOT NULL,
+  created REAL NOT NULL,
+  last_login REAL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created REAL NOT NULL,
+  expires REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS user_data (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  doc TEXT NOT NULL,
+  updated REAL NOT NULL
+)
+"""
+
 
 def init():
     with _lock, _con:
-        _con.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS users (
-              id INTEGER PRIMARY KEY AUTOINCREMENT,
-              username TEXT NOT NULL UNIQUE COLLATE NOCASE,
-              display_name TEXT NOT NULL,
-              pw_salt TEXT NOT NULL,
-              pw_hash TEXT NOT NULL,
-              created REAL NOT NULL,
-              last_login REAL
-            );
-            CREATE TABLE IF NOT EXISTS sessions (
-              token_hash TEXT PRIMARY KEY,
-              user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-              created REAL NOT NULL,
-              expires REAL NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS user_data (
-              user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-              doc TEXT NOT NULL,
-              updated REAL NOT NULL
-            );
-            """
-        )
+        _con.executescript(SCHEMA)
         cols = {r["name"] for r in _con.execute("PRAGMA table_info(users)")}
         if "avatar" not in cols:
             _con.execute("ALTER TABLE users ADD COLUMN avatar TEXT")
+
+
+def _forget_tokens():
+    _tok_cache.clear()
 
 
 def _hash_pw(password: str, salt: str) -> str:
@@ -112,6 +223,7 @@ def set_password(user_id: int, password: str):
     with _lock, _con:
         _con.execute("UPDATE users SET pw_salt=?, pw_hash=? WHERE id=?", (salt, _hash_pw(password, salt), user_id))
         _con.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+    _forget_tokens()
 
 
 def change_password(user_id: int, old: str, new: str, keep_token: str = None) -> bool:
@@ -125,17 +237,22 @@ def change_password(user_id: int, old: str, new: str, keep_token: str = None) ->
     with _lock, _con:
         _con.execute("UPDATE users SET pw_salt=?, pw_hash=? WHERE id=?", (salt, _hash_pw(new, salt), user_id))
         _con.execute("DELETE FROM sessions WHERE user_id=? AND token_hash<>?", (user_id, _tok_hash(keep_token or "")))
+    _forget_tokens()
     return True
 
 
 def rename_user(user_id: int, display_name: str):
     with _lock, _con:
         _con.execute("UPDATE users SET display_name=? WHERE id=?", ((display_name or "").strip()[:60] or "User", user_id))
+    _forget_tokens()
 
 
 def delete_user(user_id: int):
     with _lock, _con:
+        _con.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+        _con.execute("DELETE FROM user_data WHERE user_id=?", (user_id,))
         _con.execute("DELETE FROM users WHERE id=?", (user_id,))
+    _forget_tokens()
 
 
 def get_user(user_id: int):
@@ -158,6 +275,7 @@ def set_profile(user_id: int, display_name: str, avatar):
         raise UserError("That picture can't be used. Try a smaller JPG or PNG.")
     with _lock, _con:
         _con.execute("UPDATE users SET display_name=?, avatar=? WHERE id=?", (name, avatar, user_id))
+    _forget_tokens()
     return get_user(user_id)
 
 
@@ -185,18 +303,29 @@ def login(username: str, password: str):
 def user_for_token(token: str):
     if not token:
         return None
+    h = _tok_hash(token)
+    now = time.time()
+    hit = _tok_cache.get(h)
+    if hit and hit[0] > now:
+        return dict(hit[1]) if hit[1] else None
     with _lock:
         r = _con.execute(
             """SELECT u.id, u.username, u.display_name, u.avatar FROM sessions s JOIN users u ON u.id = s.user_id
                WHERE s.token_hash=? AND s.expires > ?""",
-            (_tok_hash(token), time.time()),
+            (h, now),
         ).fetchone()
-    return dict(r) if r else None
+    user = dict(r) if r else None
+    if MODE == "turso":
+        if len(_tok_cache) > 500:
+            _tok_cache.clear()
+        _tok_cache[h] = (now + TOKEN_CACHE_SECS, user)
+    return dict(user) if user else None
 
 
 def logout(token: str):
     with _lock, _con:
         _con.execute("DELETE FROM sessions WHERE token_hash=?", (_tok_hash(token or ""),))
+    _tok_cache.pop(_tok_hash(token or ""), None)
 
 
 MAX_DOC_BYTES = 5_000_000
@@ -217,36 +346,103 @@ def _encode(doc):
     return raw
 
 
-def _write(user_id, raw):
-    now = time.time()
-    _con.execute(
-        "INSERT INTO user_data (user_id, doc, updated) VALUES (?,?,?) "
-        "ON CONFLICT(user_id) DO UPDATE SET doc=excluded.doc, updated=excluded.updated",
+def _insert_new(user_id, raw, now):
+    cur = _con.execute(
+        "INSERT INTO user_data (user_id, doc, updated) VALUES (?,?,?) ON CONFLICT(user_id) DO NOTHING",
         (user_id, raw, now),
     )
-    return now
+    return cur.rowcount == 1
+
+
+def _update_if(user_id, raw, now, base):
+    cur = _con.execute(
+        "UPDATE user_data SET doc=?, updated=? WHERE user_id=? AND abs(updated - ?) <= 0.001",
+        (raw, now, user_id, float(base)),
+    )
+    return cur.rowcount == 1
 
 
 def put_data(user_id: int, doc: dict) -> float:
     raw = _encode(doc)
+    now = time.time()
     with _lock, _con:
-        return _write(user_id, raw)
+        _con.execute(
+            "INSERT INTO user_data (user_id, doc, updated) VALUES (?,?,?) "
+            "ON CONFLICT(user_id) DO UPDATE SET doc=excluded.doc, updated=excluded.updated",
+            (user_id, raw, now),
+        )
+    return now
 
 
 def save_data(user_id: int, doc: dict, base):
     raw = _encode(doc)
+    now = time.time()
     with _lock, _con:
-        r = _con.execute("SELECT updated FROM user_data WHERE user_id=?", (user_id,)).fetchone()
-        if r and not (isinstance(base, (int, float)) and abs(base - r["updated"]) <= 0.001):
-            return None
-        return _write(user_id, raw)
+        if isinstance(base, (int, float)) and not isinstance(base, bool):
+            if _update_if(user_id, raw, now, base):
+                return now
+            exists = _con.execute("SELECT 1 FROM user_data WHERE user_id=?", (user_id,)).fetchone()
+            if exists:
+                return None
+        return now if _insert_new(user_id, raw, now) else None
 
 
 def modify_data(user_id: int, fn):
-    with _lock, _con:
-        r = _con.execute("SELECT doc FROM user_data WHERE user_id=?", (user_id,)).fetchone()
-        doc = fn(json.loads(r["doc"]) if r else None)
-        return doc, _write(user_id, _encode(doc))
+    for _ in range(8):
+        with _lock:
+            r = _con.execute("SELECT doc, updated FROM user_data WHERE user_id=?", (user_id,)).fetchone()
+        old = json.loads(r["doc"]) if r else None
+        doc = fn(old)
+        raw = _encode(doc)
+        now = time.time()
+        with _lock, _con:
+            ok = _update_if(user_id, raw, now, r["updated"]) if r else _insert_new(user_id, raw, now)
+        if ok:
+            return doc, now
+        time.sleep(0.05)
+    raise UserError("Your list changed somewhere else while saving. Try again.")
 
 
-init()
+def turso_test(url, token):
+    con = _Turso(url, token)
+    con.executescript(SCHEMA)
+    return con.execute("SELECT count(*) AS n FROM users").fetchone()["n"]
+
+
+def copy_local_to_turso(url=None, token=None, force=False):
+    url, token = url or config.TURSO_URL, token or config.TURSO_TOKEN
+    if not url or not token:
+        raise UserError("Turso isn't set up: add its address and key first.")
+    if not DB_PATH.exists():
+        raise UserError(f"No local database at {DB_PATH}.")
+    dst = _Turso(url, token)
+    dst.executescript(SCHEMA)
+    cols_now = {r["name"] for r in dst.execute("PRAGMA table_info(users)")}
+    if "avatar" not in cols_now:
+        dst.execute("ALTER TABLE users ADD COLUMN avatar TEXT")
+    if not force and dst.execute("SELECT count(*) AS n FROM users").fetchone()["n"]:
+        raise UserError("Turso already has accounts. Copy anyway with --force (accounts with the same id are replaced).")
+    src = sqlite3.connect(DB_PATH)
+    src.row_factory = sqlite3.Row
+    counts = {}
+    for table, cols in (("users", "id, username, display_name, pw_salt, pw_hash, created, last_login, avatar"),
+                        ("user_data", "user_id, doc, updated"),
+                        ("sessions", "token_hash, user_id, created, expires")):
+        rows = src.execute(f"SELECT {cols} FROM {table}").fetchall()
+        names = [c.strip() for c in cols.split(",")]
+        marks = ",".join("?" * len(names))
+        for i in range(0, len(rows), 20):
+            dst.run([(f"INSERT OR REPLACE INTO {table} ({cols}) VALUES ({marks})", tuple(row[n] for n in names))
+                     for row in rows[i:i + 20]])
+        counts[table] = len(rows)
+    src.close()
+    _forget_tokens()
+    return counts
+
+ERROR = ""
+try:
+    init()
+except sqlite3.Error as e:
+    if MODE != "turso":
+        raise
+    ERROR = str(e)

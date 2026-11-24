@@ -55,3 +55,24 @@ TRUST_PROXY = max(0, _int("ANIKIR_TRUST_PROXY", 0))
 SECURE_COOKIE = _flag("ANIKIR_SECURE_COOKIE")
 
 START_OPENCODE = _flag("ANIKIR_OPENCODE")
+
+DB_MODE = os.environ.get("ANIKIR_DB", "").strip().lower()
+
+TURSO_URL = os.environ.get("ANIKIR_TURSO_URL", "").strip()
+
+TURSO_TOKEN = os.environ.get("ANIKIR_TURSO_TOKEN", "").strip()
+
+
+ENV_FILE = HERE / ".env"
+
+
+def save_env(**values):
+    lines = ENV_FILE.read_text("utf-8").splitlines() if ENV_FILE.exists() else []
+    done = set()
+    for i, line in enumerate(lines):
+        key = line.partition("=")[0].strip()
+        if key in values:
+            lines[i] = f"{key}={values[key]}"
+            done.add(key)
+    lines += [f"{k}={v}" for k, v in values.items() if k not in done]
+    ENV_FILE.write_text("\n".join(lines) + "\n", "utf-8")

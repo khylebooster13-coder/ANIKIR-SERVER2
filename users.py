@@ -3,6 +3,13 @@ import sys
 
 import db
 
+USAGE = """python users.py list
+python users.py add <username> [display name]
+python users.py password <username>
+python users.py rename <username> <display name>
+python users.py delete <username>
+python users.py copy-to-turso [--force]   (copies this PC's local accounts and lists into Turso)"""
+
 
 def _find(username):
     for u in db.list_users():
@@ -20,7 +27,7 @@ def _ask_password():
 
 def main(args):
     if not args or args[0] in ("-h", "--help", "help"):
-        print(__doc__.strip())
+        print(USAGE)
         return
     cmd, rest = args[0], args[1:]
     try:
@@ -28,7 +35,7 @@ def main(args):
             users = db.list_users()
             for u in users:
                 print(f"{u['username']:<24} {u['display_name'] or '':<24} last sign-in: {u['last_login'] or 'never'}")
-            print(f"{len(users)} user{'' if len(users) == 1 else 's'} · data: {db.DATA_DIR}")
+            print(f"{len(users)} user{'' if len(users) == 1 else 's'} · database: {db.WHERE}")
         elif cmd == "add" and rest:
             db.validate_new_user(rest[0], "x" * 6)
             db.create_user(rest[0], _ask_password(), " ".join(rest[1:]))
@@ -47,8 +54,11 @@ def main(args):
                 sys.exit("Not deleted.")
             db.delete_user(u["id"])
             print(f"Deleted {u['username']}.")
+        elif cmd == "copy-to-turso":
+            counts = db.copy_local_to_turso(force="--force" in rest)
+            print("Copied to Turso: " + ", ".join(f"{n} {t}" for t, n in counts.items()))
         else:
-            print(__doc__.strip())
+            print(USAGE)
             sys.exit(1)
     except db.UserError as e:
         sys.exit(str(e))
