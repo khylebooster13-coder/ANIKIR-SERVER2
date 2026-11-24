@@ -19,7 +19,7 @@ def _find(username):
 
 
 def _ask_password():
-    pw = getpass.getpass("Password (at least 6 characters): ")
+    pw = getpass.getpass("Password (at least 6 characters, 1 capital letter): ")
     if getpass.getpass("Same password again: ") != pw:
         sys.exit("The passwords don't match. Nothing changed.")
     return pw

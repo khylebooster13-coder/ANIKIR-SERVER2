@@ -9,7 +9,7 @@ import db
 
 EVERY = 60
 LISTS = ("anime", "sites", "history", "chats")
-USER_COLS = ("id", "username", "display_name", "pw_salt", "pw_hash", "created", "last_login", "avatar")
+USER_COLS = ("id", "username", "display_name", "pw_salt", "pw_hash", "created", "last_login", "avatar", "email")
 _MISSING = object()
 
 _run_lock = threading.Lock()
@@ -113,8 +113,7 @@ def _local_init():
 def _remote():
     rem = db._Turso(config.TURSO_URL, config.TURSO_TOKEN)
     rem.executescript(db.SCHEMA)
-    if "avatar" not in {r["name"] for r in rem.execute("PRAGMA table_info(users)")}:
-        rem.execute("ALTER TABLE users ADD COLUMN avatar TEXT")
+    db.add_user_cols(rem)
     return rem
 
 

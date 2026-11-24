@@ -205,6 +205,7 @@ _fail_lock = threading.Lock()
 _share_lock = threading.Lock()
 _shares = {}
 SHARE_PER_10MIN = 200
+REGISTER_PER_HOUR = 5
 _login_fails = {}
 
 
@@ -384,6 +385,31 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(401, {"error": "Wrong username or password."})
                 ck = f"{COOKIE}={token}; {COOKIE_FLAGS}; Max-Age={db.SESSION_DAYS * 86400}"
                 Handler.log_fn(f"{ip}  login: {user['username']}")
+                return self._json(200, {"user": user}, {"Set-Cookie": ck})
+
+            if path == "/api/register" and method == "POST":
+                if not self._same_origin_write():
+                    return self._json(403, {"error": "Bad request"})
+                ip = self._ip()
+                now = time.time()
+                key = f"reg:{ip}"
+                with _fail_lock:
+                    recent = [t for t in _login_fails.get(key, []) if now - t < 3600]
+                    _login_fails[key] = recent
+                if len(recent) >= REGISTER_PER_HOUR:
+                    return self._json(429, {"error": "Too many new accounts from here. Try again in an hour."})
+                b = self._body()
+                username = str(b.get("username", "")).strip()
+                password = str(b.get("password", ""))
+                email = str(b.get("email", "")).strip()
+                if not email:
+                    return self._json(400, {"error": "Enter your email."})
+                db.create_user(username, password, username, email)
+                with _fail_lock:
+                    _login_fails.setdefault(key, []).append(now)
+                token, user = db.login(username, password)
+                ck = f"{COOKIE}={token}; {COOKIE_FLAGS}; Max-Age={db.SESSION_DAYS * 86400}"
+                Handler.log_fn(f"{ip}  new account: {user['username']}")
                 return self._json(200, {"user": user}, {"Set-Cookie": ck})
 
             if path == "/api/logout" and method == "POST":

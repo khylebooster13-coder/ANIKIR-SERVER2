@@ -696,7 +696,7 @@ class App(tk.Tk):
         uid, vals = s
         d = UserDialog(self, f"New password for {vals[0]}", [("password", "Password", True), ("password2", "Confirm", True)])
         d.validate = lambda v: "The passwords don't match." if v["password"] != v["password2"] else (
-            "Password must be at least 6 characters." if len(v["password"]) < 6 else None)
+            db.password_problem(v["password"]))
         self.wait_window(d)
         if d.result:
             db.set_password(uid, d.result["password"])

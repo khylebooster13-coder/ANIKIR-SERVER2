@@ -162,9 +162,16 @@ CREATE TABLE IF NOT EXISTS user_data (
 def init():
     with _lock, _con:
         _con.executescript(SCHEMA)
-        cols = {r["name"] for r in _con.execute("PRAGMA table_info(users)")}
-        if "avatar" not in cols:
-            _con.execute("ALTER TABLE users ADD COLUMN avatar TEXT")
+        add_user_cols(_con)
+
+
+def add_user_cols(con):
+    cols = {r["name"] for r in con.execute("PRAGMA table_info(users)")}
+    if "avatar" not in cols:
+        con.execute("ALTER TABLE users ADD COLUMN avatar TEXT")
+    if "email" not in cols:
+        con.execute("ALTER TABLE users ADD COLUMN email TEXT")
+    con.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users (email COLLATE NOCASE) WHERE email IS NOT NULL")
 
 
 def _forget_tokens():
@@ -183,25 +190,43 @@ class UserError(ValueError):
     pass
 
 
+PASSWORD_RULE = "Password needs at least 6 characters and 1 capital letter."
+
+
+def password_problem(password: str):
+    pw = password or ""
+    if len(pw) < 6 or not any(c.isupper() for c in pw):
+        return PASSWORD_RULE
+    return None
+
+
 def validate_new_user(username: str, password: str):
     if not USERNAME_RE.match(username or ""):
         raise UserError("Username must be 3 to 32 letters, numbers, dots, dashes or underscores.")
-    if len(password or "") < 6:
-        raise UserError("Password must be at least 6 characters.")
+    if password_problem(password):
+        raise UserError(PASSWORD_RULE)
 
 
-def create_user(username: str, password: str, display_name: str = "") -> int:
+EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
+
+
+def create_user(username: str, password: str, display_name: str = "", email: str = None) -> int:
     username = (username or "").strip()
     validate_new_user(username, password)
+    email = (email or "").strip() or None
+    if email is not None and (len(email) > 254 or not EMAIL_RE.match(email)):
+        raise UserError("Enter a valid email address.")
     salt = secrets.token_hex(16)
     try:
         with _lock, _con:
             cur = _con.execute(
-                "INSERT INTO users (username, display_name, pw_salt, pw_hash, created) VALUES (?,?,?,?,?)",
-                (username, (display_name or username).strip()[:60], salt, _hash_pw(password, salt), time.time()),
+                "INSERT INTO users (username, display_name, pw_salt, pw_hash, created, email) VALUES (?,?,?,?,?,?)",
+                (username, (display_name or username).strip()[:60], salt, _hash_pw(password, salt), time.time(), email),
             )
             return cur.lastrowid
-    except sqlite3.IntegrityError:
+    except sqlite3.IntegrityError as e:
+        if "email" in str(e).lower():
+            raise UserError("That email already has an account.")
         raise UserError(f'The username "{username}" is already taken.')
 
 
@@ -217,8 +242,8 @@ def list_users():
 
 
 def set_password(user_id: int, password: str):
-    if len(password or "") < 6:
-        raise UserError("Password must be at least 6 characters.")
+    if password_problem(password):
+        raise UserError(PASSWORD_RULE)
     salt = secrets.token_hex(16)
     with _lock, _con:
         _con.execute("UPDATE users SET pw_salt=?, pw_hash=? WHERE id=?", (salt, _hash_pw(password, salt), user_id))
@@ -227,8 +252,8 @@ def set_password(user_id: int, password: str):
 
 
 def change_password(user_id: int, old: str, new: str, keep_token: str = None) -> bool:
-    if len(new or "") < 6:
-        raise UserError("The new password must be at least 6 characters.")
+    if password_problem(new):
+        raise UserError("The new password needs at least 6 characters and 1 capital letter.")
     with _lock:
         r = _con.execute("SELECT pw_salt, pw_hash FROM users WHERE id=?", (user_id,)).fetchone()
     if not r or not _check_pw(old or "", r["pw_salt"], r["pw_hash"]):
@@ -417,15 +442,16 @@ def copy_local_to_turso(url=None, token=None, force=False):
         raise UserError(f"No local database at {DB_PATH}.")
     dst = _Turso(url, token)
     dst.executescript(SCHEMA)
-    cols_now = {r["name"] for r in dst.execute("PRAGMA table_info(users)")}
-    if "avatar" not in cols_now:
-        dst.execute("ALTER TABLE users ADD COLUMN avatar TEXT")
+    add_user_cols(dst)
     if not force and dst.execute("SELECT count(*) AS n FROM users").fetchone()["n"]:
         raise UserError("Turso already has accounts. Copy anyway with --force (accounts with the same id are replaced).")
     src = sqlite3.connect(DB_PATH)
     src.row_factory = sqlite3.Row
+    src_cols = {r["name"] for r in src.execute("PRAGMA table_info(users)")}
+    user_cols = "id, username, display_name, pw_salt, pw_hash, created, last_login" + "".join(
+        f", {c}" for c in ("avatar", "email") if c in src_cols)
     counts = {}
-    for table, cols in (("users", "id, username, display_name, pw_salt, pw_hash, created, last_login, avatar"),
+    for table, cols in (("users", user_cols),
                         ("user_data", "user_id, doc, updated"),
                         ("sessions", "token_hash, user_id, created, expires")):
         rows = src.execute(f"SELECT {cols} FROM {table}").fetchall()

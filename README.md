@@ -45,8 +45,8 @@ website, the address opens ANIKIR itself.
 ## What the server does
 
 - **Accounts:** sign-in with a 30-day session cookie (HttpOnly, SameSite, Secure online). Passwords are PBKDF2,
-  session tokens are stored hashed, and sign-in is rate-limited. There's no public sign-up: accounts are added by
-  the owner.
+  session tokens are stored hashed, and sign-in is rate-limited. Anyone can sign up (`POST /api/register`, at most 5 new accounts per
+  address per hour); passwords need at least 6 characters and 1 capital letter. The owner can also add accounts.
 - **Lists:** each person's list is one document, saved with a version check, so two devices can't overwrite each
   other. Edits merge field by field.
 - **AniList for everyone:** one shared cache (memory plus SQLite) with a lifetime per kind of question: 10 minutes
