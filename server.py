@@ -442,7 +442,9 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     status, body = anilist.fetch(b.get("query"), b.get("variables"), bool(b.get("fresh")) and bool(user))
                 except anilist.AniListError as e:
-                    return self._json(e.status, {"errors": [{"message": str(e)}], "busy": e.busy})
+                    if e.busy:
+                        return self._json(200, {"busy": True, "errors": [{"message": str(e)}]}, {"Cache-Control": "no-store"})
+                    return self._json(e.status, {"errors": [{"message": str(e)}], "busy": False})
                 return self._send(status, body, headers={"Cache-Control": "no-store"})
 
             if path == "/api/anilist/share" and method == "POST":
