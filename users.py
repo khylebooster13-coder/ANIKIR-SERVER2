@@ -4,7 +4,8 @@ import sys
 import db
 
 USAGE = """python users.py list
-python users.py add <username> [display name]
+python users.py add <username> <email> [display name]
+python users.py email <username> <email>
 python users.py password <username>
 python users.py rename <username> <display name>
 python users.py delete <username>
@@ -34,12 +35,20 @@ def main(args):
         if cmd == "list":
             users = db.list_users()
             for u in users:
-                print(f"{u['username']:<24} {u['display_name'] or '':<24} last sign-in: {u['last_login'] or 'never'}")
+                print(f"{u['username']:<24} {u['display_name'] or '':<24} {u.get('email') or '(no email)':<32} last sign-in: {u['last_login'] or 'never'}")
             print(f"{len(users)} user{'' if len(users) == 1 else 's'} · database: {db.WHERE}")
         elif cmd == "add" and rest:
-            db.validate_new_user(rest[0], "x" * 6)
-            db.create_user(rest[0], _ask_password(), " ".join(rest[1:]))
+            if len(rest) < 2:
+                sys.exit("Give the email too: python users.py add <username> <email> [display name]")
+            db.validate_new_user(rest[0], "Xxxxxx")
+            email = db.clean_email(rest[1])
+            if db.email_taken(email):
+                sys.exit("That email already has an account.")
+            db.create_user(rest[0], _ask_password(), " ".join(rest[2:]), email)
             print(f"Added {rest[0]}.")
+        elif cmd == "email" and len(rest) >= 2:
+            u = _find(rest[0])
+            print(f"Email for {u['username']} set to {db.set_email(u['id'], rest[1])}.")
         elif cmd == "password" and rest:
             u = _find(rest[0])
             db.set_password(u["id"], _ask_password())

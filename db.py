@@ -210,12 +210,40 @@ def validate_new_user(username: str, password: str):
 EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
 
 
+def clean_email(email):
+    email = (email or "").strip()
+    if not email:
+        raise UserError("Enter an email address.")
+    if len(email) > 254 or not EMAIL_RE.match(email):
+        raise UserError("Enter a valid email address.")
+    return email
+
+
+def email_taken(email, but_id=None):
+    with _lock:
+        r = _con.execute("SELECT id FROM users WHERE email = ? COLLATE NOCASE", (email,)).fetchone()
+    return bool(r) and r["id"] != but_id
+
+
+def set_email(user_id: int, email):
+    email = clean_email(email)
+    if email_taken(email, user_id):
+        raise UserError("That email already has an account.")
+    try:
+        with _lock, _con:
+            _con.execute("UPDATE users SET email=? WHERE id=?", (email, user_id))
+    except sqlite3.IntegrityError:
+        raise UserError("That email already has an account.")
+    _forget_tokens()
+    return email
+
+
 def create_user(username: str, password: str, display_name: str = "", email: str = None) -> int:
     username = (username or "").strip()
     validate_new_user(username, password)
-    email = (email or "").strip() or None
-    if email is not None and (len(email) > 254 or not EMAIL_RE.match(email)):
-        raise UserError("Enter a valid email address.")
+    email = clean_email(email)
+    if email_taken(email):
+        raise UserError("That email already has an account.")
     salt = secrets.token_hex(16)
     try:
         with _lock, _con:
@@ -233,7 +261,7 @@ def create_user(username: str, password: str, display_name: str = "", email: str
 def list_users():
     with _lock:
         rows = _con.execute(
-            """SELECT u.id, u.username, u.display_name, u.created, u.last_login,
+            """SELECT u.id, u.username, u.display_name, u.email, u.created, u.last_login,
                       d.updated AS data_updated, length(d.doc) AS data_size
                FROM users u LEFT JOIN user_data d ON d.user_id = u.id
                ORDER BY u.username COLLATE NOCASE"""

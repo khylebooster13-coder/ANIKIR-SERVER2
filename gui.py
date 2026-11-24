@@ -301,21 +301,22 @@ class App(tk.Tk):
         c3, u = self._card(root, "Users")
         c3.pack(fill="both", expand=True, pady=(12, 0))
         c3.configure(height=300)
-        ttk.Label(u, text="Only people you add can sign in. Each user has their own watch list.",
+        ttk.Label(u, text="People can create an account on the website, or you add them here. Each user has their own watch list.",
                   style="Muted.TLabel", wraplength=640, justify="left").pack(anchor="w", pady=(0, 10))
         bar = ttk.Frame(u, style="Panel.TFrame")
         bar.pack(fill="x", pady=(0, 10))
         ttk.Button(bar, text="+ Add user", style="Accent.TButton", command=self.add_user).pack(side="left")
-        for txt, cmd in (("Rename", self.rename_user), ("Reset password", self.reset_pw), ("Delete", self.del_user)):
+        for txt, cmd in (("Rename", self.rename_user), ("Edit email", self.edit_email), ("Reset password", self.reset_pw),
+                         ("Delete", self.del_user)):
             ttk.Button(bar, text=txt, command=cmd).pack(side="left", padx=(6, 0))
-        cols = ("username", "name", "titles", "last_login", "created")
+        cols = ("username", "name", "email", "titles", "last_login", "created")
         tree_box = ttk.Frame(u, style="Panel.TFrame")
         tree_box.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(tree_box, columns=cols, show="headings", height=7, selectmode="browse")
         tsb = ttk.Scrollbar(tree_box, orient="vertical", command=self.tree.yview, style="Dark.Vertical.TScrollbar")
         self.tree.configure(yscrollcommand=tsb.set)
         tsb.pack(side="right", fill="y")
-        for c, label, w in (("username", "Username", 150), ("name", "Display name", 180), ("titles", "Library", 110),
+        for c, label, w in (("username", "Username", 140), ("name", "Display name", 150), ("email", "Email", 200), ("titles", "Library", 100),
                             ("last_login", "Last sign-in", 150), ("created", "Added", 150)):
             self.tree.heading(c, text=label, anchor="w")
             self.tree.column(c, width=w, anchor="w")
@@ -643,7 +644,7 @@ class App(tk.Tk):
         for u in db.list_users():
             doc, _ = db.get_data(u["id"])
             n = len(doc.get("anime", [])) if doc else 0
-            rows.append((str(u["id"]), (u["username"], u["display_name"], f"{n} titles" if doc else "empty",
+            rows.append((str(u["id"]), (u["username"], u["display_name"], u.get("email") or "(none)", f"{n} titles" if doc else "empty",
                                         fmt_time(u["last_login"]), fmt_time(u["created"]))))
         return rows
 
@@ -669,12 +670,15 @@ class App(tk.Tk):
 
     def add_user(self):
         d = UserDialog(self, "Add user", [("username", "Username", False), ("name", "Display name", False),
-                                          ("password", "Password", True), ("password2", "Confirm password", True)])
+                                          ("email", "Email", False), ("password", "Password", True),
+                                          ("password2", "Confirm password", True)])
         def check(v):
             if v["password"] != v["password2"]:
                 return "The passwords don't match."
             try:
                 db.validate_new_user(v["username"].strip(), v["password"])
+                if db.email_taken(db.clean_email(v["email"])):
+                    return "That email already has an account."
             except db.UserError as e:
                 return str(e)
             return None
@@ -683,7 +687,7 @@ class App(tk.Tk):
         if not d.result:
             return
         try:
-            db.create_user(d.result["username"], d.result["password"], d.result["name"])
+            db.create_user(d.result["username"], d.result["password"], d.result["name"], d.result["email"])
             self.log(f"Added user {d.result['username']}.")
         except db.UserError as e:
             messagebox.showerror("ANIKIR", str(e))
@@ -701,6 +705,32 @@ class App(tk.Tk):
         if d.result:
             db.set_password(uid, d.result["password"])
             self.log(f"Password reset for {vals[0]}. They'll need to sign in again.")
+
+    def edit_email(self):
+        s = self._selected()
+        if not s:
+            return
+        uid, vals = s
+        cur = str(vals[2]) if len(vals) > 2 and vals[2] != "(none)" else ""
+        d = UserDialog(self, f"Email for {vals[0]}", [("email", "Email", False)])
+        d.vars["email"].set(cur)
+        def check(v):
+            try:
+                if db.email_taken(db.clean_email(v["email"]), uid):
+                    return "That email already has an account."
+            except db.UserError as e:
+                return str(e)
+            return None
+        d.validate = check
+        self.wait_window(d)
+        if not d.result:
+            return
+        try:
+            email = db.set_email(uid, d.result["email"])
+            self.log(f"Email for {vals[0]} set to {email}.")
+        except db.UserError as e:
+            messagebox.showerror("ANIKIR", str(e))
+        self.refresh_users()
 
     def rename_user(self):
         s = self._selected()

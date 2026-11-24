@@ -404,6 +404,8 @@ class Handler(BaseHTTPRequestHandler):
                 email = str(b.get("email", "")).strip()
                 if not email:
                     return self._json(400, {"error": "Enter your email."})
+                if db.email_taken(email):
+                    return self._json(400, {"error": "That email already has an account."})
                 db.create_user(username, password, username, email)
                 with _fail_lock:
                     _login_fails.setdefault(key, []).append(now)
