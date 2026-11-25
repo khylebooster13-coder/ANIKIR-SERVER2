@@ -33,6 +33,7 @@ mimetypes.add_type("image/svg+xml", ".svg")
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("image/webp", ".webp")
 mimetypes.add_type("text/css", ".css")
+mimetypes.add_type("application/vnd.android.package-archive", ".apk")
 
 HASHED = re.compile(r"^assets/.+-[\w-]{8}\.(js|css)$")
 ZIPPABLE = ("text/", "application/json", "image/svg+xml")
