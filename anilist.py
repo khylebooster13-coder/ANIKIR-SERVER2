@@ -22,16 +22,20 @@ MAX_QUERY = 20_000
 MAX_SHARE = 1_000_000
 WAIT_MAX = 3
 WANTED_SECS = 180
+MAX_TEXT = 20_000
+PIC_HOSTS = ("anilist.co", "anili.st", "ytimg.com", "youtube.com", "youtube-nocookie.com", "dmcdn.net", "dailymotion.com")
+VOLATILE = {"popularity", "trending", "favourites", "averageScore", "meanScore", "timeUntilAiring"}
 
 _lock = threading.Lock()
 _db_lock = threading.Lock()
 _cache = {}
 _inflight = {}
 _wanted = {}
+_pending = {}
 _net = threading.Semaphore(2)
 _state = {"blocked_until": 0.0, "puts": 0}
 _db = None
-stats = {"hits": 0, "misses": 0, "limited": 0, "stale": 0, "busy": 0, "shared": 0, "disk": 0}
+stats = {"hits": 0, "misses": 0, "limited": 0, "stale": 0, "busy": 0, "shared": 0, "share_wait": 0, "disk": 0}
 log = lambda msg: None
 
 
@@ -213,7 +217,65 @@ def _ask(query, variables, wait_max):
     raise AniListError("AniList is busy. Try again in a minute.", 429, busy=True)
 
 
-def share(query, variables, payload):
+def _keys(v, out):
+    if isinstance(v, dict):
+        for k, x in v.items():
+            out.add(k)
+            _keys(x, out)
+    elif isinstance(v, list):
+        for x in v:
+            _keys(x, out)
+    return out
+
+
+def _host_ok(s):
+    m = re.match(r"https://([^/?#:]+)(?::\d+)?(?:[/?#]|$)", s)
+    if not m:
+        return False
+    h = m.group(1).lower()
+    return any(h == d or h.endswith("." + d) for d in PIC_HOSTS)
+
+
+def _values_ok(v, key=""):
+    if isinstance(v, dict):
+        return all(_values_ok(x, k) for k, x in v.items())
+    if isinstance(v, list):
+        return all(_values_ok(x, key) for x in v)
+    if isinstance(v, str):
+        if len(v) > MAX_TEXT:
+            return False
+        if key == "color":
+            return v == "" or bool(re.fullmatch(r"#[0-9A-Fa-f]{3,8}", v))
+        if key in ("url", "siteUrl"):
+            return bool(re.match(r"https?://", v)) and not re.search(r"[\s\"'<>]", v)
+        if re.match(r"(?i)\s*(https?:|//|javascript:|data:)", v):
+            return _host_ok(v)
+        return True
+    return v is None or isinstance(v, (bool, int, float))
+
+
+def _fingerprint(data):
+    def strip(v, key=""):
+        if key in VOLATILE:
+            return None
+        if isinstance(v, dict):
+            return {k: strip(x, k) for k, x in v.items()}
+        if isinstance(v, list):
+            return [strip(x, key) for x in v]
+        return v
+    return hashlib.sha256(json.dumps(strip(data), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _agreed(pairs):
+    pairs = list(pairs)
+    for i, (u1, a1) in enumerate(pairs):
+        for u2, a2 in pairs[i + 1:]:
+            if u1 != u2 and a1 != a2:
+                return True
+    return False
+
+
+def share(query, variables, payload, who=None, ip=None):
     _check(query, variables)
     key = _key(query, variables)
     now = time.time()
@@ -223,15 +285,32 @@ def share(query, variables, payload):
     if not isinstance(payload, dict) or "errors" in payload or not isinstance(payload.get("data"), dict):
         raise AniListError("Bad answer", 400)
     data = payload["data"]
-    if not data or any(not re.search(r"(?<![\w$])" + re.escape(k) + r"\s*[:({\s]", query) for k in data):
+    if not data or any(not re.search(r"(?<![\w$])" + re.escape(k) + r"(?![\w$])", query) for k in _keys(data, set())):
         raise AniListError("Answer doesn't match the question", 400)
+    if not _values_ok(data):
+        raise AniListError("Answer has values AniList wouldn't send", 400)
     body = json.dumps({"data": data}, separators=(",", ":")).encode()
     if len(body) > MAX_SHARE:
         raise AniListError("Answer too large", 413)
-    _put(key, body, min(ttl_for(query), TTL_SHARED), shared=1)
+    fp = _fingerprint(data)
     with _lock:
+        if len(_pending) > 2000:
+            for k in [k for k, p in _pending.items() if p["exp"] < now]:
+                _pending.pop(k, None)
+        p = _pending.get(key)
+        if not p or p["exp"] < now:
+            p = _pending[key] = {"exp": now + WANTED_SECS, "votes": {}}
+        v = p["votes"].setdefault(fp, {"from": set(), "body": body})
+        v["from"].add((who, ip))
+        if not _agreed(v["from"]):
+            stats["share_wait"] += 1
+            return False
+        _pending.pop(key, None)
         _wanted.pop(key, None)
+        body = v["body"]
+    _put(key, body, min(ttl_for(query), TTL_SHARED), shared=1)
     stats["shared"] += 1
+    return True
 
 
 def query(q, variables=None, fresh=False):

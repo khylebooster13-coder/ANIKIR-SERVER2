@@ -461,10 +461,10 @@ class Handler(BaseHTTPRequestHandler):
                     _shares[user["id"]] = recent + [now]
                 b = self._body()
                 try:
-                    anilist.share(b.get("query"), b.get("variables"), b.get("answer"))
+                    stored = anilist.share(b.get("query"), b.get("variables"), b.get("answer"), user["id"], self._ip())
                 except anilist.AniListError as e:
                     return self._json(e.status, {"error": str(e)})
-                return self._json(200, {"ok": True})
+                return self._json(200, {"ok": True, "stored": stored})
 
             if not user:
                 return self._json(401, {"error": "Sign in first."})
