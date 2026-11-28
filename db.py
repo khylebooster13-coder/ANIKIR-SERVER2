@@ -310,8 +310,8 @@ def delete_user(user_id: int):
 
 def get_user(user_id: int):
     with _lock:
-        r = _con.execute("SELECT id, username, display_name, avatar FROM users WHERE id=?", (user_id,)).fetchone()
-    return dict(r) if r else None
+        r = _con.execute("SELECT id, username, avatar FROM users WHERE id=?", (user_id,)).fetchone()
+    return {"id": r["id"], "username": r["username"], "display_name": r["username"], "avatar": r["avatar"]} if r else None
 
 
 AVATAR_RE = re.compile(r"^(https://s4\.anilist\.co/file/anilistcdn/(character/(large|medium)|media/anime/(banner|cover/(large|extraLarge|medium)))"
@@ -321,13 +321,13 @@ AVATAR_MAX = 200_000
 
 
 def set_profile(user_id: int, display_name: str, avatar):
-    name = (display_name or "").strip()[:60]
-    if not name:
-        raise UserError("Enter a display name.")
     if avatar is not None and (not isinstance(avatar, str) or len(avatar) > AVATAR_MAX or not AVATAR_RE.match(avatar)):
         raise UserError("That picture can't be used. Try a smaller JPG or PNG.")
     with _lock, _con:
-        _con.execute("UPDATE users SET display_name=?, avatar=? WHERE id=?", (name, avatar, user_id))
+        r = _con.execute("SELECT username FROM users WHERE id=?", (user_id,)).fetchone()
+        if not r:
+            raise UserError("User not found.")
+        _con.execute("UPDATE users SET display_name=?, avatar=? WHERE id=?", (r["username"], avatar, user_id))
     _forget_tokens()
     return get_user(user_id)
 
@@ -350,7 +350,7 @@ def login(username: str, password: str):
             (_tok_hash(token), r["id"], now, now + SESSION_DAYS * 86400),
         )
         _con.execute("UPDATE users SET last_login=? WHERE id=?", (now, r["id"]))
-    return token, {"id": r["id"], "username": r["username"], "display_name": r["display_name"], "avatar": r["avatar"]}
+    return token, {"id": r["id"], "username": r["username"], "display_name": r["username"], "avatar": r["avatar"]}
 
 
 def user_for_token(token: str):
@@ -367,7 +367,7 @@ def user_for_token(token: str):
                WHERE s.token_hash=? AND s.expires > ?""",
             (h, now),
         ).fetchone()
-    user = dict(r) if r else None
+    user = {"id": r["id"], "username": r["username"], "display_name": r["username"], "avatar": r["avatar"]} if r else None
     if MODE == "turso":
         if len(_tok_cache) > 500:
             _tok_cache.clear()

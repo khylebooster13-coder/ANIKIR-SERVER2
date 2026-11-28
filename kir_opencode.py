@@ -1098,7 +1098,7 @@ def _chat_turn(user, payload, message, key, stop):
     if first:
         hist = payload.get("history") or []
         past = "\n".join(f"{'User' if h.get('role') == 'me' else 'KIR'}: {str(h.get('text') or '')[:600]}" for h in hist[-8:])
-        header = (f"ANIKIR CONTEXT\nUser: {user['display_name']}\nToday: {clock.today()} (user's local time)\n"
+        header = (f"ANIKIR CONTEXT\nUser: {user['username']}\nToday: {clock.today()} (user's local time)\n"
                   f"Library: {len(lib.doc['anime'])} titles\n" + (f"Earlier in this chat:\n{past}\n" if past else "") + "\n")
     text = f"{header}USER: {message}"
     deadline = time.time() + TURN_TIMEOUT
