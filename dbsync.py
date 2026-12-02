@@ -32,10 +32,16 @@ def _j(v):
     return json.dumps(v, sort_keys=True, separators=(",", ":"))
 
 
+def _same_val(a, b):
+    if a is _MISSING or b is _MISSING:
+        return a is b
+    return _j(a) == _j(b)
+
+
 def merge3(b, s, l):
-    if _j(l) == _j(b):
+    if _same_val(l, b):
         return s
-    if _j(s) == _j(b) or _j(s) == _j(l):
+    if _same_val(s, b) or _same_val(s, l):
         return l
     if isinstance(b, dict) and isinstance(s, dict) and isinstance(l, dict):
         out = {}
@@ -312,7 +318,7 @@ def sync_now():
             if notes:
                 log("Sync with Turso: " + text)
             return notes
-        except (sqlite3.Error, db.UserError, OSError, ValueError) as e:
+        except Exception as e:
             _status.update(at=time.time(), ok=False, text=str(e))
             raise
         finally:
