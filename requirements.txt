@@ -1,0 +1,2 @@
+curl-cffi>=0.7,<1
+beautifulsoup4>=4.12,<5

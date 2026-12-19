@@ -4,7 +4,7 @@ services:
     runtime: python
     plan: free
     region: singapore
-    buildCommand: npm install --omit=dev
+    buildCommand: pip install -r requirements.txt && npm install --omit=dev
     startCommand: python server.py
     healthCheckPath: /api/health
     autoDeploy: true

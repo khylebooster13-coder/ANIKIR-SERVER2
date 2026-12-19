@@ -21,6 +21,7 @@ import dbsync
 import kir_opencode as kir
 import news
 import onair
+import stream
 
 news.init(db.DATA_DIR)
 anilist.init(db.DATA_DIR)
@@ -237,7 +238,7 @@ class Handler(BaseHTTPRequestHandler):
         Handler.log_fn(f"{self._ip()}  {fmt % args}")
 
     def log_request(self, code="-", size="-"):
-        if str(code) == "200" and self.path.startswith("/api/anilist"):
+        if str(code) == "200" and (self.path.startswith("/api/anilist") or self.path.startswith("/api/stream/proxy")):
             return
         super().log_request(code, size)
 
@@ -472,6 +473,66 @@ class Handler(BaseHTTPRequestHandler):
 
             if path == "/api/me" and method == "GET":
                 return self._json(200, {"user": user})
+
+            if path == "/api/stream/search" and method == "GET":
+                qs = parse_qs(urlparse(self.path).query)
+                try:
+                    return self._json(200, {"results": stream.search((qs.get("q") or [""])[0])})
+                except stream.StreamError as e:
+                    return self._json(e.status, {"error": str(e)})
+
+            if path == "/api/stream/episodes" and method == "GET":
+                qs = parse_qs(urlparse(self.path).query)
+                try:
+                    return self._json(200, {"episodes": stream.episodes((qs.get("id") or [""])[0])})
+                except stream.StreamError as e:
+                    return self._json(e.status, {"error": str(e)})
+
+            if path == "/api/stream/resolve" and method == "GET":
+                qs = parse_qs(urlparse(self.path).query)
+                try:
+                    data = stream.resolve(
+                        (qs.get("id") or [""])[0],
+                        (qs.get("ep") or ["1"])[0],
+                        (qs.get("type") or ["sub"])[0],
+                        (qs.get("server") or [""])[0],
+                    )
+                    return self._json(200, data)
+                except stream.StreamError as e:
+                    return self._json(e.status, {"error": str(e)})
+
+            if path == "/api/stream/proxy" and method == "GET":
+                qs = parse_qs(urlparse(self.path).query)
+                kind = (qs.get("t") or ["seg"])[0]
+                try:
+                    ctype, body, upstream = stream.fetch_proxy(
+                        (qs.get("u") or [""])[0],
+                        (qs.get("ref") or [""])[0],
+                        kind,
+                    )
+                except stream.StreamError as e:
+                    return self._json(e.status, {"error": str(e)})
+                cache = "private, max-age=3600" if kind == "img" else "no-store"
+                if body is not None:
+                    return self._send(200, body, ctype, {"Cache-Control": cache})
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Cache-Control", cache)
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                try:
+                    for chunk in upstream.iter_content(chunk_size=64 * 1024):
+                        if chunk:
+                            self.wfile.write(chunk)
+                except OSError:
+                    pass
+                finally:
+                    try:
+                        upstream.close()
+                    except Exception:
+                        pass
+                return
 
             if path == "/api/profile" and method == "POST":
                 if not self._same_origin_write():

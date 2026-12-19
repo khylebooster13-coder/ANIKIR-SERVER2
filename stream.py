@@ -1,0 +1,333 @@
+import base64
+import json
+import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import quote, unquote, urljoin, urlparse
+
+BASE = "https://hianime.fm"
+REST = BASE + "/api/theme/"
+OBF_KEY = "otaku-embed-v1"
+
+_local = threading.local()
+_cache = {}
+_cache_lock = threading.Lock()
+
+
+class StreamError(Exception):
+    def __init__(self, msg, status=502):
+        super().__init__(msg)
+        self.status = status
+
+
+def _deps():
+    try:
+        from bs4 import BeautifulSoup
+        from curl_cffi import requests as creq
+        return creq, BeautifulSoup
+    except ImportError:
+        raise StreamError("Streaming needs curl-cffi and beautifulsoup4 installed.", 503)
+
+
+def _session():
+    creq, _ = _deps()
+    s = getattr(_local, "session", None)
+    if s is None:
+        s = creq.Session(impersonate="chrome124")
+        s.headers.update({
+            "Referer": BASE + "/",
+            "Accept-Language": "en-US,en;q=0.9",
+            "X-Requested-With": "XMLHttpRequest",
+        })
+        _local.session = s
+    return s
+
+
+def _cached(key, ttl, fn):
+    now = time.time()
+    with _cache_lock:
+        hit = _cache.get(key)
+        if hit and hit[0] > now:
+            return hit[1]
+    val = fn()
+    with _cache_lock:
+        if len(_cache) > 512:
+            _cache.clear()
+        _cache[key] = (now + ttl, val)
+    return val
+
+
+def _b64(s):
+    return base64.b64encode(s.encode("utf-8")).decode()
+
+
+def _unb64(s):
+    if not s:
+        return ""
+    try:
+        return base64.b64decode(s + "=" * (-len(s) % 4)).decode("utf-8", errors="ignore")
+    except Exception:
+        return ""
+
+
+def _is_http(url):
+    return urlparse(url).scheme in ("http", "https")
+
+
+def _proxy_url(url, ref=None, kind="seg"):
+    if not url or not isinstance(url, str):
+        return None
+    url = url.strip()
+    if url.startswith("data:"):
+        return None
+    if url.startswith("//"):
+        url = "https:" + url
+    elif url.startswith("/"):
+        url = BASE + url
+    if not _is_http(url):
+        return None
+    q = f"u={quote(_b64(url))}&t={kind}"
+    if ref:
+        q += f"&ref={quote(_b64(ref))}"
+    return f"/api/stream/proxy?{q}"
+
+
+def _get(url, referer=None, timeout=12, retries=3, stream=False):
+    headers = {"Referer": referer or (BASE + "/")}
+    last_err = None
+    for i in range(retries):
+        try:
+            r = _session().get(url, headers=headers, timeout=timeout, stream=stream)
+            if r.status_code == 200:
+                return r
+            last_err = f"HTTP {r.status_code}"
+        except StreamError:
+            raise
+        except Exception as e:
+            last_err = str(e)
+        if i < retries - 1:
+            time.sleep(0.5 * (2 ** i))
+    raise StreamError(f"Upstream request failed: {last_err}", 502)
+
+
+def _deobfuscate(blob):
+    raw = base64.b64decode(blob + "=" * (-len(blob) % 4)).decode("latin-1")
+    klen = len(OBF_KEY)
+    xored = "".join(chr(ord(ch) ^ ord(OBF_KEY[i % klen])) for i, ch in enumerate(raw))
+    escaped = "".join(c if ord(c) < 0x80 else f"%{ord(c):02X}" for c in xored)
+    return json.loads(unquote(escaped, encoding="utf-8"))
+
+
+def _extract_id(href):
+    m = re.search(r"-(\d+)(?:\?|$)", href or "")
+    return m.group(1) if m else None
+
+
+def _parse_cards(html):
+    _, BeautifulSoup = _deps()
+    soup = BeautifulSoup(html or "", "html.parser")
+    out, seen = [], set()
+    selectors = (
+        ".flw-item",
+        ".film_list-wrap .item",
+        ".anime-card",
+        ".block_area .item",
+        ".swiper-slide",
+        ".item",
+    )
+
+    def img_src(el):
+        img = el.select_one("img") if el else None
+        if not img:
+            return None
+        src = img.get("data-src") or img.get("data-original") or img.get("src")
+        return src if isinstance(src, str) and not src.startswith("data:") else None
+
+    for sel in selectors:
+        for card in soup.select(sel):
+            a = card.select_one("a[href*='/watch/'], a[href*='/anime/']")
+            if not a:
+                continue
+            href = a.get("href")
+            aid = _extract_id(href)
+            if not href or not aid or aid in seen:
+                continue
+            title = None
+            for tsel in ("h3.film-name a", ".film-name a", ".dynamic-name", ".title", "h3", "h2", ".name"):
+                el = card.select_one(tsel)
+                if el and el.get_text(strip=True):
+                    title = el.get_text(strip=True)
+                    break
+            title = title or a.get("title") or a.get_text(strip=True)
+            if not title or len(title) < 2:
+                continue
+            seen.add(aid)
+            out.append({"id": aid, "title": title, "href": href, "poster": _proxy_url(img_src(card), kind="img")})
+        if out:
+            return out
+    return out
+
+
+def search(query):
+    q = (query or "").strip()
+    if not q:
+        return []
+    return _cached(f"srch:{q.lower()}", 600, lambda: _parse_cards(_get(f"{BASE}/browse?keyword={quote(q)}").text))
+
+
+def _fetch_episodes(anime_id):
+    _, BeautifulSoup = _deps()
+    r = _get(f"{REST}episode/list/{quote(str(anime_id))}")
+    soup = BeautifulSoup(r.json().get("html", ""), "html.parser")
+    eps = []
+    for a in soup.select("a.ep-item, .ep-item, [data-number], a[href*='?ep=']"):
+        n = a.get("data-number")
+        eid = a.get("data-id")
+        href = a.get("href")
+        if not n and href:
+            m = re.search(r"[?&]ep=(\d+)", href)
+            if m:
+                n = m.group(1)
+                eid = eid or n
+        if n and str(n).isdigit():
+            eps.append({"num": int(n), "id": str(eid or n)})
+    eps.sort(key=lambda e: e["num"])
+    return eps
+
+
+def episodes(anime_id):
+    aid = re.sub(r"[^\d]", "", str(anime_id or ""))
+    if not aid:
+        raise StreamError("Invalid anime id", 400)
+    return _cached(f"eps:{aid}", 600, lambda: _fetch_episodes(aid))
+
+
+def _fetch_servers(ep_id):
+    _, BeautifulSoup = _deps()
+    r = _get(f"{REST}episode/servers?episodeId={quote(str(ep_id))}")
+    soup = BeautifulSoup(r.json().get("html", ""), "html.parser")
+    out = []
+    for el in soup.select(".server-item"):
+        embed = _unb64(el.get("data-hash") or "")
+        if embed and _is_http(embed):
+            out.append({
+                "name": el.get("data-server-name") or "server",
+                "type": el.get("data-type") or "sub",
+                "embed": embed,
+            })
+    return out
+
+
+def _resolve_embed(embed_url):
+    r = _get(embed_url, referer=BASE + "/", timeout=12, retries=2)
+    m = re.search(r'window\.__P\s*=\s*"([^"]+)"', r.text)
+    if not m:
+        return None
+    obj = _deobfuscate(m.group(1))
+    m3u8 = obj.get("src")
+    if not m3u8:
+        return None
+    edges = [h.get("base") for h in ((obj.get("edges") or {}).get("hosts") or []) if h.get("base")]
+    if not m3u8.startswith("http") and edges:
+        m3u8 = edges[0].rstrip("/") + "/" + m3u8.lstrip("/")
+    return {"m3u8": m3u8, "subtitles": obj.get("subtitles") or []}
+
+
+def _rewrite_manifest(text, base_url, ref):
+    base_dir = base_url.rsplit("/", 1)[0] + "/"
+
+    def rw(u):
+        absu = u if u.startswith("http") else urljoin(base_dir, u)
+        kind = "m3u8" if absu.split("?")[0].lower().endswith(".m3u8") else "seg"
+        return _proxy_url(absu, ref=ref, kind=kind) or absu
+
+    text = re.sub(r'URI="([^"]+)"', lambda m: f'URI="{rw(m.group(1))}"', text)
+    return "\n".join(line if not line.strip() or line.strip().startswith("#") else rw(line.strip()) for line in text.splitlines())
+
+
+def _resolve_candidates(candidates):
+    def check(s):
+        try:
+            res = _cached(f"res:{s['embed']}", 600, lambda u=s["embed"]: _resolve_embed(u))
+            return (s, res) if res else None
+        except StreamError:
+            return None
+
+    if len(candidates) <= 1:
+        hits = [check(s) for s in candidates]
+    else:
+        with ThreadPoolExecutor(max_workers=min(4, len(candidates))) as ex:
+            hits = list(ex.map(check, candidates))
+    return [h for h in hits if h is not None]
+
+
+def resolve(anime_id, ep_num, want_type="sub", server_num=None):
+    eps = episodes(anime_id)
+    ep = next((e for e in eps if str(e["num"]) == str(ep_num)), None)
+    if not ep:
+        raise StreamError("Episode not found", 404)
+
+    svs = _cached(f"srv:{ep['id']}", 600, lambda: _fetch_servers(ep["id"]))
+    if not svs:
+        raise StreamError("No streaming servers found for this episode", 404)
+
+    want = "dub" if want_type == "dub" else "sub"
+    candidates = [s for s in svs if s["type"] == want] or svs
+    working = _resolve_candidates(candidates)
+    if not working:
+        raise StreamError("No playable stream found", 502)
+
+    server_list = [{"num": i + 1, "label": f"Server {i + 1}"} for i in range(len(working))]
+    idx = 0
+    if server_num is not None and str(server_num).strip():
+        try:
+            n = int(server_num)
+            if 1 <= n <= len(working):
+                idx = n - 1
+        except ValueError:
+            idx = 0
+
+    chosen, res = working[idx]
+    subs = []
+    for s in res["subtitles"]:
+        surl = s.get("url") or s.get("src") or s.get("file")
+        if not surl:
+            continue
+        if not surl.startswith("http"):
+            surl = urljoin(chosen["embed"], surl)
+        u = _proxy_url(surl, ref=chosen["embed"], kind="sub")
+        if u:
+            subs.append({
+                "label": s.get("label") or s.get("language") or s.get("lang") or "Sub",
+                "lang": s.get("lang") or s.get("language") or "en",
+                "url": u,
+            })
+
+    return {
+        "episode": ep["num"],
+        "type": chosen["type"],
+        "server": idx + 1,
+        "serverLabel": f"Server {idx + 1}",
+        "servers": server_list,
+        "manifest": _proxy_url(res["m3u8"], ref=chosen["embed"], kind="m3u8"),
+        "subtitles": subs,
+        "hasDub": any(s["type"] == "dub" for s in svs),
+        "hasSub": any(s["type"] == "sub" for s in svs),
+    }
+
+
+def fetch_proxy(u_b64, ref_b64, kind="seg"):
+    url = _unb64(u_b64)
+    ref = _unb64(ref_b64) or (BASE + "/")
+    if not url or not _is_http(url):
+        raise StreamError("Invalid URL", 400)
+    if kind == "seg" and url.split("?")[0].lower().endswith(".m3u8"):
+        kind = "m3u8"
+    r = _get(url, referer=ref, timeout=20, retries=2, stream=(kind in ("seg", "img")))
+    if kind == "m3u8":
+        return "application/vnd.apple.mpegurl", _rewrite_manifest(r.text, url, ref).encode("utf-8"), None
+    if kind == "sub":
+        return "text/vtt; charset=utf-8", r.text.encode("utf-8"), None
+    default_ctype = "image/jpeg" if kind == "img" else "video/mp2t"
+    return r.headers.get("Content-Type") or default_ctype, None, r
