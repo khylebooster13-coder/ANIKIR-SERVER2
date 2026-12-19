@@ -36,9 +36,7 @@ def _session():
     if s is None:
         s = creq.Session(impersonate="chrome124")
         s.headers.update({
-            "Referer": BASE + "/",
             "Accept-Language": "en-US,en;q=0.9",
-            "X-Requested-With": "XMLHttpRequest",
         })
         _local.session = s
     return s
@@ -93,8 +91,12 @@ def _proxy_url(url, ref=None, kind="seg"):
     return f"/api/stream/proxy?{q}"
 
 
-def _get(url, referer=None, timeout=12, retries=3, stream=False):
+def _get(url, referer=None, timeout=12, retries=3, stream=False, origin=None, xhr=False):
     headers = {"Referer": referer or (BASE + "/")}
+    if origin:
+        headers["Origin"] = origin
+    if xhr:
+        headers["X-Requested-With"] = "XMLHttpRequest"
     last_err = None
     for i in range(retries):
         try:
@@ -178,7 +180,7 @@ def search(query):
 
 def _fetch_episodes(anime_id):
     _, BeautifulSoup = _deps()
-    r = _get(f"{REST}episode/list/{quote(str(anime_id))}")
+    r = _get(f"{REST}episode/list/{quote(str(anime_id))}", xhr=True)
     soup = BeautifulSoup(r.json().get("html", ""), "html.parser")
     eps = []
     for a in soup.select("a.ep-item, .ep-item, [data-number], a[href*='?ep=']"):
@@ -205,7 +207,7 @@ def episodes(anime_id):
 
 def _fetch_servers(ep_id):
     _, BeautifulSoup = _deps()
-    r = _get(f"{REST}episode/servers?episodeId={quote(str(ep_id))}")
+    r = _get(f"{REST}episode/servers?episodeId={quote(str(ep_id))}", xhr=True)
     soup = BeautifulSoup(r.json().get("html", ""), "html.parser")
     out = []
     for el in soup.select(".server-item"):
@@ -244,6 +246,23 @@ def _rewrite_manifest(text, base_url, ref):
 
     text = re.sub(r'URI="([^"]+)"', lambda m: f'URI="{rw(m.group(1))}"', text)
     return "\n".join(line if not line.strip() or line.strip().startswith("#") else rw(line.strip()) for line in text.splitlines())
+
+
+def _origin_of(url):
+    p = urlparse(url or "")
+    return f"{p.scheme}://{p.netloc}" if p.scheme in ("http", "https") and p.netloc else None
+
+
+def _proxy_works(m3u8_url, ref):
+    origin = _origin_of(ref)
+    key = f"prxok:{urlparse(m3u8_url).netloc}"
+    def check():
+        try:
+            r = _get(m3u8_url, referer=ref, origin=origin, timeout=6, retries=1)
+            return r.text.lstrip().startswith("#EXTM3U")
+        except StreamError:
+            return False
+    return _cached(key, 300, check)
 
 
 def _resolve_candidates(candidates):
@@ -289,6 +308,7 @@ def resolve(anime_id, ep_num, want_type="sub", server_num=None):
             idx = 0
 
     chosen, res = working[idx]
+    can_proxy = _proxy_works(res["m3u8"], chosen["embed"])
     subs = []
     for s in res["subtitles"]:
         surl = s.get("url") or s.get("src") or s.get("file")
@@ -310,8 +330,10 @@ def resolve(anime_id, ep_num, want_type="sub", server_num=None):
         "server": idx + 1,
         "serverLabel": f"Server {idx + 1}",
         "servers": server_list,
-        "manifest": _proxy_url(res["m3u8"], ref=chosen["embed"], kind="m3u8"),
-        "subtitles": subs,
+        "mode": "hls" if can_proxy else "embed",
+        "embed": chosen["embed"],
+        "manifest": _proxy_url(res["m3u8"], ref=chosen["embed"], kind="m3u8") if can_proxy else None,
+        "subtitles": subs if can_proxy else [],
         "hasDub": any(s["type"] == "dub" for s in svs),
         "hasSub": any(s["type"] == "sub" for s in svs),
     }
@@ -324,7 +346,8 @@ def fetch_proxy(u_b64, ref_b64, kind="seg"):
         raise StreamError("Invalid URL", 400)
     if kind == "seg" and url.split("?")[0].lower().endswith(".m3u8"):
         kind = "m3u8"
-    r = _get(url, referer=ref, timeout=20, retries=2, stream=(kind in ("seg", "img")))
+    origin = None if kind == "img" else _origin_of(ref)
+    r = _get(url, referer=ref, origin=origin, timeout=20, retries=2, stream=(kind in ("seg", "img")))
     if kind == "m3u8":
         return "application/vnd.apple.mpegurl", _rewrite_manifest(r.text, url, ref).encode("utf-8"), None
     if kind == "sub":
