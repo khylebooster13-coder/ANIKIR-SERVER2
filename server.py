@@ -375,17 +375,27 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(403, {"error": "Bad request"})
                 ip = self._ip()
                 now = time.time()
+                b = self._body()
+                uname = str(b.get("username", "")).strip().lower()
+                ukey = f"user:{uname}" if uname else None
                 with _fail_lock:
                     recent = [t for t in _login_fails.get(ip, []) if now - t < 300]
                     _login_fails[ip] = recent
-                if len(recent) >= 8:
+                    urecent = [t for t in _login_fails.get(ukey, []) if now - t < 300] if ukey else []
+                    if ukey:
+                        _login_fails[ukey] = urecent
+                if len(recent) >= 8 or len(urecent) >= 8:
                     return self._json(429, {"error": "Too many attempts. Wait 5 minutes and try again."})
-                b = self._body()
                 token, user = db.login(str(b.get("username", "")), str(b.get("password", "")))
                 if not token:
                     with _fail_lock:
                         _login_fails.setdefault(ip, []).append(now)
+                        if ukey:
+                            _login_fails.setdefault(ukey, []).append(now)
                     return self._json(401, {"error": "Wrong username or password."})
+                if ukey:
+                    with _fail_lock:
+                        _login_fails.pop(ukey, None)
                 ck = f"{COOKIE}={token}; {COOKIE_FLAGS}; Max-Age={db.SESSION_DAYS * 86400}"
                 Handler.log_fn(f"{ip}  login: {user['username']}")
                 return self._json(200, {"user": user}, {"Set-Cookie": ck})
