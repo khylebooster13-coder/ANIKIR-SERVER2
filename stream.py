@@ -4,11 +4,13 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import quote, unquote, urljoin, urlparse
+from urllib.parse import parse_qs, quote, unquote, urljoin, urlparse
 
 BASE = "https://hianime.fm"
 REST = BASE + "/api/theme/"
 OBF_KEY = "otaku-embed-v1"
+MP_KEY = b"i?LMTAx0Q6,:}50U".ljust(32, b"\x00")
+MP_IV = b"W0;27ToaUpl_P%'c"
 
 _local = threading.local()
 _cache = {}
@@ -221,7 +223,59 @@ def _fetch_servers(ep_id):
     return out
 
 
+def _decrypt_mp(enc):
+    if not enc or not isinstance(enc, str):
+        return None
+    try:
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    except ImportError:
+        return None
+    try:
+        b64 = enc.replace("-", "+").replace("_", "/")
+        b64 += "=" * (-len(b64) % 4)
+        ct = base64.b64decode(b64)
+        dec = Cipher(algorithms.AES(MP_KEY), modes.CBC(MP_IV)).decryptor()
+        raw = dec.update(ct) + dec.finalize()
+        pad = raw[-1]
+        if 1 <= pad <= 16:
+            raw = raw[:-pad]
+        obj = json.loads(raw.decode("utf-8"))
+        return obj.get("file") if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _resolve_mp(embed_url):
+    r = _get(embed_url, referer=BASE + "/", timeout=12, retries=2)
+    m = re.search(r'data-id=["\'](\d+)["\']', r.text)
+    if not m:
+        return None
+    fid = m.group(1)
+    sp = (parse_qs(urlparse(embed_url).query).get("s") or [""])[0]
+    gs = f"https://megaplay.buzz/stream/getSources?id={quote(fid)}" + (f"&s={quote(sp)}" if sp else "")
+    r2 = _get(gs, referer=embed_url, origin=_origin_of(embed_url), xhr=True, timeout=12, retries=2)
+    obj = r2.json()
+    m3u8 = _decrypt_mp(obj.get("enc"))
+    if not m3u8 or not _is_http(m3u8):
+        return None
+    subs = []
+    for t in obj.get("tracks") or []:
+        if (t.get("kind") or "").lower() == "thumbnails":
+            continue
+        f = t.get("file") or t.get("url") or t.get("src")
+        if f:
+            subs.append({
+                "url": f,
+                "label": t.get("label") or t.get("lang") or "Sub",
+                "lang": (t.get("lang") or t.get("label") or "en")[:2].lower(),
+            })
+    return {"m3u8": m3u8, "subtitles": subs, "mp": True, "ref": (_origin_of(embed_url) or "https://megaplay.buzz") + "/"}
+
+
 def _resolve_embed(embed_url):
+    host = urlparse(embed_url or "").netloc.lower()
+    if "megaplay.buzz" in host:
+        return _resolve_mp(embed_url)
     r = _get(embed_url, referer=BASE + "/", timeout=12, retries=2)
     m = re.search(r'window\.__P\s*=\s*"([^"]+)"', r.text)
     if not m:
@@ -233,7 +287,7 @@ def _resolve_embed(embed_url):
     edges = [h.get("base") for h in ((obj.get("edges") or {}).get("hosts") or []) if h.get("base")]
     if not m3u8.startswith("http") and edges:
         m3u8 = edges[0].rstrip("/") + "/" + m3u8.lstrip("/")
-    return {"m3u8": m3u8, "subtitles": obj.get("subtitles") or []}
+    return {"m3u8": m3u8, "subtitles": obj.get("subtitles") or [], "mp": False}
 
 
 def _rewrite_manifest(text, base_url, ref):
@@ -294,6 +348,7 @@ def resolve(anime_id, ep_num, want_type="sub", server_num=None):
     want = "dub" if want_type == "dub" else "sub"
     candidates = [s for s in svs if s["type"] == want] or svs
     working = _resolve_candidates(candidates)
+    working = [(s, r) for s, r in working if not r.get("mp") or _proxy_works(r["m3u8"], r.get("ref") or s["embed"])]
     if not working:
         raise StreamError("No playable stream found", 502)
 
@@ -308,7 +363,8 @@ def resolve(anime_id, ep_num, want_type="sub", server_num=None):
             idx = 0
 
     chosen, res = working[idx]
-    can_proxy = _proxy_works(res["m3u8"], chosen["embed"])
+    stream_ref = res.get("ref") or chosen["embed"]
+    can_proxy = _proxy_works(res["m3u8"], stream_ref)
     subs = []
     for s in res["subtitles"]:
         surl = s.get("url") or s.get("src") or s.get("file")
@@ -316,7 +372,7 @@ def resolve(anime_id, ep_num, want_type="sub", server_num=None):
             continue
         if not surl.startswith("http"):
             surl = urljoin(chosen["embed"], surl)
-        u = _proxy_url(surl, ref=chosen["embed"], kind="sub")
+        u = _proxy_url(surl, ref=stream_ref, kind="sub")
         if u:
             subs.append({
                 "label": s.get("label") or s.get("language") or s.get("lang") or "Sub",
@@ -332,7 +388,7 @@ def resolve(anime_id, ep_num, want_type="sub", server_num=None):
         "servers": server_list,
         "mode": "hls" if can_proxy else "embed",
         "embed": chosen["embed"],
-        "manifest": _proxy_url(res["m3u8"], ref=chosen["embed"], kind="m3u8") if can_proxy else None,
+        "manifest": _proxy_url(res["m3u8"], ref=stream_ref, kind="m3u8") if can_proxy else None,
         "subtitles": subs if can_proxy else [],
         "hasDub": any(s["type"] == "dub" for s in svs),
         "hasSub": any(s["type"] == "sub" for s in svs),
@@ -352,5 +408,8 @@ def fetch_proxy(u_b64, ref_b64, kind="seg"):
         return "application/vnd.apple.mpegurl", _rewrite_manifest(r.text, url, ref).encode("utf-8"), None
     if kind == "sub":
         return "text/vtt; charset=utf-8", r.text.encode("utf-8"), None
+    ctype = r.headers.get("Content-Type") or ""
+    if kind == "seg" and (not ctype or ctype.lower().startswith("text/")):
+        ctype = "video/mp2t"
     default_ctype = "image/jpeg" if kind == "img" else "video/mp2t"
-    return r.headers.get("Content-Type") or default_ctype, None, r
+    return ctype or default_ctype, None, r
