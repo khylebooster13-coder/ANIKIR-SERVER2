@@ -380,12 +380,29 @@ def _ass_time(ts):
     return f"{int(h):02d}:{int(m):02d}:{int(sec):02d}.{(frac + '000')[:3]}"
 
 
+def _clean_sub_text(txt):
+    t = re.sub(r"\{[^}]*\}", "", txt or "")
+    t = t.replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ")
+    return t
+
+
+def _clean_vtt_body(vtt):
+    out = []
+    for line in vtt.splitlines():
+        s = line.strip()
+        if not s or s.upper().startswith("WEBVTT") or "-->" in s or s.startswith(("NOTE", "STYLE", "REGION")):
+            out.append(line)
+        else:
+            out.append(_clean_sub_text(line))
+    return "\n".join(out)
+
+
 def _to_vtt(text):
     raw = (text or "").lstrip("\ufeff").strip()
     if not raw:
         return "WEBVTT\n"
     if raw.upper().startswith("WEBVTT"):
-        return raw
+        return _clean_vtt_body(raw)
     if "[Script Info]" in raw[:500] or "\nDialogue:" in raw:
         cols, cues = None, []
         for line in raw.splitlines():
@@ -397,14 +414,13 @@ def _to_vtt(text):
                 if len(vals) < len(c):
                     continue
                 row = dict(zip(c, vals))
-                txt = re.sub(r"\{[^}]*\}", "", row.get("Text", ""))
-                txt = txt.replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ").strip()
+                txt = _clean_sub_text(row.get("Text", "")).strip()
                 if txt:
                     cues.append((_ass_time(row["Start"]), _ass_time(row["End"]), txt))
         cues.sort(key=lambda x: x[0])
         return "WEBVTT\n\n" + "\n\n".join(f"{a} --> {b}\n{t}" for a, b, t in cues) + "\n"
     converted = re.sub(r"(\d{2}:\d{2}:\d{2}),(\d{3})", r"\1.\2", raw)
-    return "WEBVTT\n\n" + converted + "\n"
+    return "WEBVTT\n\n" + _clean_vtt_body(converted) + "\n"
 
 
 def _extra_candidates(svs, want, mal, ep_num):
