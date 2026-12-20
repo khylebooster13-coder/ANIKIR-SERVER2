@@ -422,6 +422,17 @@ def _extra_candidates(svs, want, mal, ep_num):
     return out
 
 
+def _has_extra(want, mal, ep_num):
+    mid = re.sub(r"[^\d]", "", str(mal or ""))
+    if not mid:
+        return False
+    def check():
+        cands = _extra_candidates([], want, mid, ep_num)
+        hits = _resolve_candidates(cands)
+        return any(_proxy_works(r["m3u8"], r.get("ref") or s["embed"]) for s, r in hits)
+    return _cached(f"hasx:{want}:{mid}:{ep_num}", 600, check)
+
+
 def resolve(anime_id, ep_num, want_type="sub", server_num=None, mal=None):
     eps = episodes(anime_id)
     ep = next((e for e in eps if str(e["num"]) == str(ep_num)), None)
@@ -430,12 +441,21 @@ def resolve(anime_id, ep_num, want_type="sub", server_num=None, mal=None):
 
     svs = _cached(f"srv:{ep['id']}", 600, lambda: _fetch_servers(ep["id"]))
     want = "dub" if want_type == "dub" else "sub"
-    candidates = ([s for s in svs if s["type"] == want] or svs) + _extra_candidates(svs, want, mal, ep["num"])
+    want_svs = [s for s in svs if s["type"] == want]
+    extra = _extra_candidates(svs, want, mal, ep["num"])
+    candidates = want_svs + extra
+    if not candidates and svs:
+        candidates = svs
     if not candidates:
         raise StreamError("No streaming servers found for this episode", 404)
 
     working = _resolve_candidates(candidates)
     working = [(s, r) for s, r in working if not r.get("mp") or _proxy_works(r["m3u8"], r.get("ref") or s["embed"])]
+    if not working and svs:
+        alt = [s for s in svs if s["type"] != want]
+        if alt:
+            working = _resolve_candidates(alt)
+            working = [(s, r) for s, r in working if not r.get("mp") or _proxy_works(r["m3u8"], r.get("ref") or s["embed"])]
     seen, uniq = set(), []
     for s, r in working:
         if r["m3u8"] in seen:
@@ -474,6 +494,13 @@ def resolve(anime_id, ep_num, want_type="sub", server_num=None, mal=None):
                 "url": u,
             })
 
+    has_sub = any(s["type"] == "sub" for s in svs) or any(s["type"] == "sub" for s, _ in working)
+    has_dub = any(s["type"] == "dub" for s in svs) or any(s["type"] == "dub" for s, _ in working)
+    if not has_dub and want == "sub" and mal:
+        has_dub = _has_extra("dub", mal, ep["num"])
+    elif not has_sub and want == "dub" and mal:
+        has_sub = _has_extra("sub", mal, ep["num"])
+
     return {
         "episode": ep["num"],
         "type": chosen["type"],
@@ -484,8 +511,8 @@ def resolve(anime_id, ep_num, want_type="sub", server_num=None, mal=None):
         "embed": None if res.get("mp") else chosen["embed"],
         "manifest": _proxy_url(res["m3u8"], ref=stream_ref, kind="m3u8") if can_proxy else None,
         "subtitles": subs if can_proxy else [],
-        "hasDub": any(s["type"] == "dub" for s in svs),
-        "hasSub": any(s["type"] == "sub" for s in svs),
+        "hasDub": has_dub,
+        "hasSub": has_sub,
     }
 
 
