@@ -496,6 +496,7 @@ class Handler(BaseHTTPRequestHandler):
                         (qs.get("ep") or ["1"])[0],
                         (qs.get("type") or ["sub"])[0],
                         (qs.get("server") or [""])[0],
+                        (qs.get("mal") or [""])[0],
                     )
                     return self._json(200, data)
                 except stream.StreamError as e:

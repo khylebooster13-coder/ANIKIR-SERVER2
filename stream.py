@@ -330,25 +330,52 @@ def _resolve_candidates(candidates):
     if len(candidates) <= 1:
         hits = [check(s) for s in candidates]
     else:
-        with ThreadPoolExecutor(max_workers=min(4, len(candidates))) as ex:
+        with ThreadPoolExecutor(max_workers=min(6, len(candidates))) as ex:
             hits = list(ex.map(check, candidates))
     return [h for h in hits if h is not None]
 
 
-def resolve(anime_id, ep_num, want_type="sub", server_num=None):
+def _with_s(url, sp):
+    p = urlparse(url)
+    q = parse_qs(p.query)
+    q["s"] = [sp]
+    return p._replace(query="&".join(f"{k}={quote(v[0])}" for k, v in q.items())).geturl()
+
+
+def _extra_candidates(svs, want, mal, ep_num):
+    out = []
+    mp = [s for s in svs if s["type"] == want and "megaplay.buzz" in s["embed"]]
+    for s in mp:
+        out.append({"name": s["name"], "type": want, "embed": _with_s(s["embed"], "bcdn")})
+    mid = re.sub(r"[^\d]", "", str(mal or ""))
+    if not mp and mid:
+        base = f"https://megaplay.buzz/stream/mal/{mid}/{ep_num}/{want}"
+        out.append({"name": "mal", "type": want, "embed": base + "?s=tcdn"})
+        out.append({"name": "mal", "type": want, "embed": base + "?s=bcdn"})
+    return out
+
+
+def resolve(anime_id, ep_num, want_type="sub", server_num=None, mal=None):
     eps = episodes(anime_id)
     ep = next((e for e in eps if str(e["num"]) == str(ep_num)), None)
     if not ep:
         raise StreamError("Episode not found", 404)
 
     svs = _cached(f"srv:{ep['id']}", 600, lambda: _fetch_servers(ep["id"]))
-    if not svs:
+    want = "dub" if want_type == "dub" else "sub"
+    candidates = ([s for s in svs if s["type"] == want] or svs) + _extra_candidates(svs, want, mal, ep["num"])
+    if not candidates:
         raise StreamError("No streaming servers found for this episode", 404)
 
-    want = "dub" if want_type == "dub" else "sub"
-    candidates = [s for s in svs if s["type"] == want] or svs
     working = _resolve_candidates(candidates)
     working = [(s, r) for s, r in working if not r.get("mp") or _proxy_works(r["m3u8"], r.get("ref") or s["embed"])]
+    seen, uniq = set(), []
+    for s, r in working:
+        if r["m3u8"] in seen:
+            continue
+        seen.add(r["m3u8"])
+        uniq.append((s, r))
+    working = sorted(uniq, key=lambda x: 0 if _proxy_works(x[1]["m3u8"], x[1].get("ref") or x[0]["embed"]) else 1)
     if not working:
         raise StreamError("No playable stream found", 502)
 
@@ -387,7 +414,7 @@ def resolve(anime_id, ep_num, want_type="sub", server_num=None):
         "serverLabel": f"Server {idx + 1}",
         "servers": server_list,
         "mode": "hls" if can_proxy else "embed",
-        "embed": chosen["embed"],
+        "embed": None if res.get("mp") else chosen["embed"],
         "manifest": _proxy_url(res["m3u8"], ref=stream_ref, kind="m3u8") if can_proxy else None,
         "subtitles": subs if can_proxy else [],
         "hasDub": any(s["type"] == "dub" for s in svs),
