@@ -97,6 +97,10 @@ def _get(url, referer=None, timeout=12, retries=3, stream=False, origin=None, xh
     headers = {"Referer": referer or (BASE + "/")}
     if origin:
         headers["Origin"] = origin
+        if "strm.cx" in origin:
+            headers["Sec-Fetch-Dest"] = "empty"
+            headers["Sec-Fetch-Mode"] = "cors"
+            headers["Sec-Fetch-Site"] = "cross-site"
     if xhr:
         headers["X-Requested-With"] = "XMLHttpRequest"
     last_err = None
@@ -272,10 +276,35 @@ def _resolve_mp(embed_url):
     return {"m3u8": m3u8, "subtitles": subs, "mp": True, "ref": (_origin_of(embed_url) or "https://megaplay.buzz") + "/"}
 
 
+def _resolve_strm(embed_url):
+    r = _get(embed_url, referer="https://anikir.khria.tech/", timeout=12, retries=2)
+    m = re.search(r'<script[^>]*id="strmcx-stream"[^>]*>(.*?)</script>', r.text, re.S)
+    if not m:
+        return None
+    obj = json.loads(m.group(1))
+    m3u8 = obj.get("src")
+    if not m3u8 or not _is_http(m3u8):
+        return None
+    subs = []
+    for t in obj.get("tracks") or []:
+        if (t.get("kind") or "").lower() == "thumbnails":
+            continue
+        f = t.get("file") or t.get("url") or t.get("src")
+        if f:
+            subs.append({
+                "url": f,
+                "label": t.get("label") or t.get("lang") or "Sub",
+                "lang": (t.get("lang") or t.get("label") or "en")[:2].lower(),
+            })
+    return {"m3u8": m3u8, "subtitles": subs, "mp": True, "ref": "https://strm.cx/"}
+
+
 def _resolve_embed(embed_url):
     host = urlparse(embed_url or "").netloc.lower()
     if "megaplay.buzz" in host:
         return _resolve_mp(embed_url)
+    if "strm.cx" in host:
+        return _resolve_strm(embed_url)
     r = _get(embed_url, referer=BASE + "/", timeout=12, retries=2)
     m = re.search(r'window\.__P\s*=\s*"([^"]+)"', r.text)
     if not m:
@@ -342,6 +371,42 @@ def _with_s(url, sp):
     return p._replace(query="&".join(f"{k}={quote(v[0])}" for k, v in q.items())).geturl()
 
 
+def _ass_time(ts):
+    parts = ts.strip().split(":")
+    if len(parts) != 3:
+        return ts.strip()
+    h, m, s = parts
+    sec, _, frac = s.partition(".")
+    return f"{int(h):02d}:{int(m):02d}:{int(sec):02d}.{(frac + '000')[:3]}"
+
+
+def _to_vtt(text):
+    raw = (text or "").lstrip("\ufeff").strip()
+    if not raw:
+        return "WEBVTT\n"
+    if raw.upper().startswith("WEBVTT"):
+        return raw
+    if "[Script Info]" in raw[:500] or "\nDialogue:" in raw:
+        cols, cues = None, []
+        for line in raw.splitlines():
+            if line.startswith("Format:") and cols is None and "Text" in line:
+                cols = [c.strip() for c in line[7:].split(",")]
+            elif line.startswith("Dialogue:"):
+                c = cols or ["Layer", "Start", "End", "Style", "Name", "MarginL", "MarginR", "MarginV", "Effect", "Text"]
+                vals = line[9:].split(",", len(c) - 1)
+                if len(vals) < len(c):
+                    continue
+                row = dict(zip(c, vals))
+                txt = re.sub(r"\{[^}]*\}", "", row.get("Text", ""))
+                txt = txt.replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ").strip()
+                if txt:
+                    cues.append((_ass_time(row["Start"]), _ass_time(row["End"]), txt))
+        cues.sort(key=lambda x: x[0])
+        return "WEBVTT\n\n" + "\n\n".join(f"{a} --> {b}\n{t}" for a, b, t in cues) + "\n"
+    converted = re.sub(r"(\d{2}:\d{2}:\d{2}),(\d{3})", r"\1.\2", raw)
+    return "WEBVTT\n\n" + converted + "\n"
+
+
 def _extra_candidates(svs, want, mal, ep_num):
     out = []
     mp = [s for s in svs if s["type"] == want and "megaplay.buzz" in s["embed"]]
@@ -352,6 +417,8 @@ def _extra_candidates(svs, want, mal, ep_num):
         base = f"https://megaplay.buzz/stream/mal/{mid}/{ep_num}/{want}"
         out.append({"name": "mal", "type": want, "embed": base + "?s=tcdn"})
         out.append({"name": "mal", "type": want, "embed": base + "?s=bcdn"})
+    if mid:
+        out.append({"name": "strm", "type": want, "embed": f"https://strm.cx/stream/mal/{mid}/{ep_num}/{want}"})
     return out
 
 
@@ -434,9 +501,9 @@ def fetch_proxy(u_b64, ref_b64, kind="seg"):
     if kind == "m3u8":
         return "application/vnd.apple.mpegurl", _rewrite_manifest(r.text, url, ref).encode("utf-8"), None
     if kind == "sub":
-        return "text/vtt; charset=utf-8", r.text.encode("utf-8"), None
+        return "text/vtt; charset=utf-8", _to_vtt(r.text).encode("utf-8"), None
     ctype = r.headers.get("Content-Type") or ""
-    if kind == "seg" and (not ctype or ctype.lower().startswith("text/")):
+    if kind == "seg" and (not ctype or ctype.lower().startswith(("text/", "image/"))):
         ctype = "video/mp2t"
     default_ctype = "image/jpeg" if kind == "img" else "video/mp2t"
     return ctype or default_ctype, None, r
