@@ -1,3 +1,5 @@
+import calendar
+import datetime
 import hashlib
 import json
 import re
@@ -11,10 +13,31 @@ URL = "https://graphql.anilist.co"
 UA = "ANIKIR/1.0 (personal anime tracker)"
 TTL = 20 * 60
 TTL_SCHEDULE = 10 * 60
+TTL_MONTH = 60 * 60
+TTL_YEAR = 6 * 3600
 TTL_LISTS = 60 * 60
 TTL_RELATIONS = 3 * 3600
 TTL_CHARACTERS = 7 * 86400
 TTL_SHARED = 10 * 60
+WARM_EVERY = 45 * 60
+MEDIA_FIELDS = "id idMal title{english romaji} format episodes status seasonYear genres averageScore popularity coverImage{extraLarge large} bannerImage nextAiringEpisode{episode airingAt} startDate{year month day} trailer{id site thumbnail}"
+_SCHED_ITEM = f"episode airingAt media{{{MEDIA_FIELDS} isAdult}}"
+MONTH_QUERY = (
+    "query($a1:Int,$am:Int,$b1:Int,$d0:FuzzyDateInt,$d1:FuzzyDateInt){"
+    f"pr:Page(page:1,perPage:50){{media(type:ANIME,isAdult:false,sort:POPULARITY_DESC,startDate_greater:$d0,startDate_lesser:$d1){{{MEDIA_FIELDS} startDate{{year month day}}}}}} "
+    + " ".join(f"a{i}:Page(page:{i},perPage:50){{airingSchedules(airingAt_greater:$a1,airingAt_lesser:$am,sort:TIME){{{_SCHED_ITEM}}}}}" for i in range(1, 6))
+    + " "
+    + " ".join(f"b{i}:Page(page:{i},perPage:50){{airingSchedules(airingAt_greater:$am,airingAt_lesser:$b1,sort:TIME){{{_SCHED_ITEM}}}}}" for i in range(1, 6))
+    + "}"
+)
+YEAR_QUERY = (
+    "query($y:Int){"
+    f"w:Page(page:1,perPage:40){{media(type:ANIME,isAdult:false,season:WINTER,seasonYear:$y,sort:POPULARITY_DESC){{{MEDIA_FIELDS} startDate{{year month day}}}}}} "
+    f"sp:Page(page:1,perPage:40){{media(type:ANIME,isAdult:false,season:SPRING,seasonYear:$y,sort:POPULARITY_DESC){{{MEDIA_FIELDS} startDate{{year month day}}}}}} "
+    f"su:Page(page:1,perPage:40){{media(type:ANIME,isAdult:false,season:SUMMER,seasonYear:$y,sort:POPULARITY_DESC){{{MEDIA_FIELDS} startDate{{year month day}}}}}} "
+    f"f:Page(page:1,perPage:40){{media(type:ANIME,isAdult:false,season:FALL,seasonYear:$y,sort:POPULARITY_DESC){{{MEDIA_FIELDS} startDate{{year month day}}}}}}"
+    "}"
+)
 STALE_MAX = 7 * 86400
 MAX_ENTRIES = 800
 MAX_DISK = 20_000
@@ -63,6 +86,10 @@ def _key(query, variables):
 
 
 def ttl_for(query):
+    if "pr:Page(" in query and "airingSchedules" in query:
+        return TTL_MONTH
+    if "w:Page(" in query and "sp:Page(" in query and "season:WINTER" in query:
+        return TTL_YEAR
     if "airingSchedules" in query:
         return TTL_SCHEDULE
     if "characters(" in query and "media(" not in query:
@@ -324,3 +351,60 @@ def query(q, variables=None, fresh=False):
     if status != 200:
         raise AniListError(f"AniList returned an error ({status}).", status)
     return j.get("data") or {}
+
+
+_warm_stop = threading.Event()
+_warm_thread = None
+
+
+def _month_vars(y, m):
+    a1 = calendar.timegm((y, m, 1, 0, 0, 0)) - 86400
+    am = calendar.timegm((y, m, 16, 0, 0, 0))
+    ny, nm = (y + 1, 1) if m == 12 else (y, m + 1)
+    b1 = calendar.timegm((ny, nm, 2, 0, 0, 0))
+    d0 = y * 10000 + m * 100
+    d1 = ny * 10000 + nm * 100 + 1
+    return {"a1": a1, "am": am, "b1": b1, "d0": d0, "d1": d1}
+
+
+def warm_schedule(force=False):
+    now = datetime.datetime.now(datetime.timezone.utc)
+    targets = [
+        (MONTH_QUERY, _month_vars(now.year, now.month), "month"),
+        (YEAR_QUERY, {"y": now.year}, "year"),
+    ]
+    warmed = 0
+    for q, v, label in targets:
+        k = _key(q, v)
+        if not force:
+            e = _get(k)
+            if e and e[0] > time.time() + 120:
+                continue
+        try:
+            fetch(q, v, fresh=force, wait=5)
+            warmed += 1
+        except AniListError as err:
+            log(f"Schedule warm ({label}) skipped: {err}")
+    return warmed
+
+
+def start_warmer():
+    global _warm_thread
+    if _warm_thread and _warm_thread.is_alive():
+        return
+    _warm_stop.clear()
+
+    def run():
+        if _warm_stop.wait(2):
+            return
+        while not _warm_stop.is_set():
+            warm_schedule()
+            if _warm_stop.wait(WARM_EVERY):
+                return
+
+    _warm_thread = threading.Thread(target=run, name="anikir-anilist-warm", daemon=True)
+    _warm_thread.start()
+
+
+def stop_warmer():
+    _warm_stop.set()
