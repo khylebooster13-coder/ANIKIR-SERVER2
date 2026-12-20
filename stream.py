@@ -433,6 +433,26 @@ def _has_extra(want, mal, ep_num):
     return _cached(f"hasx:{want}:{mid}:{ep_num}", 600, check)
 
 
+_SUB_EN_RE = re.compile(r"\benglish\b|^eng\b", re.I)
+_SUB_BAD_RE = re.compile(r"\bsigns?\b|\bsongs?\b|\bforced\b|\bkaraoke\b|s&s", re.I)
+_SUB_DLG_RE = re.compile(r"\bdialog(?:ue)?\b|\bfull\b", re.I)
+
+
+def _sub_rank(s):
+    lbl = s.get("label") or ""
+    lang = (s.get("lang") or "").lower()
+    en = bool(_SUB_EN_RE.search(lbl)) or lang.startswith("en")
+    bad = bool(_SUB_BAD_RE.search(lbl))
+    dlg = bool(_SUB_DLG_RE.search(lbl))
+    if en and dlg and not bad:
+        return 0
+    if en and not bad:
+        return 1
+    if en:
+        return 2
+    return 3
+
+
 def resolve(anime_id, ep_num, want_type="sub", server_num=None, mal=None):
     eps = episodes(anime_id)
     ep = next((e for e in eps if str(e["num"]) == str(ep_num)), None)
@@ -493,6 +513,7 @@ def resolve(anime_id, ep_num, want_type="sub", server_num=None, mal=None):
                 "lang": s.get("lang") or s.get("language") or "en",
                 "url": u,
             })
+    subs.sort(key=_sub_rank)
 
     has_sub = any(s["type"] == "sub" for s in svs) or any(s["type"] == "sub" for s, _ in working)
     has_dub = any(s["type"] == "dub" for s in svs) or any(s["type"] == "dub" for s, _ in working)
