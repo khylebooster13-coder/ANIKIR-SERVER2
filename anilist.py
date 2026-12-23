@@ -38,6 +38,11 @@ YEAR_QUERY = (
     f"f:Page(page:1,perPage:40){{media(type:ANIME,isAdult:false,season:FALL,seasonYear:$y,sort:POPULARITY_DESC){{{MEDIA_FIELDS} startDate{{year month day}}}}}}"
     "}"
 )
+DISC_QUERY = (
+    "query($page:Int,$perPage:Int,$sort:[MediaSort],$genres:[String],$sdg:FuzzyDateInt,$sdl:FuzzyDateInt,$format:MediaFormat,$search:String,$status:MediaStatus,$season:MediaSeason,$seasonYear:Int)"
+    "{Page(page:$page,perPage:$perPage){pageInfo{hasNextPage} media(type:ANIME,isAdult:false,sort:$sort,genre_in:$genres,startDate_greater:$sdg,startDate_lesser:$sdl,format:$format,search:$search,status:$status,season:$season,seasonYear:$seasonYear){"
+    f"{MEDIA_FIELDS}}}}}}}"
+)
 STALE_MAX = 7 * 86400
 MAX_ENTRIES = 800
 MAX_DISK = 20_000
@@ -367,11 +372,19 @@ def _month_vars(y, m):
     return {"a1": a1, "am": am, "b1": b1, "d0": d0, "d1": d1}
 
 
+def _cur_season(now):
+    return ("WINTER", "SPRING", "SUMMER", "FALL")[(now.month - 1) // 3], now.year
+
+
 def warm_schedule(force=False):
     now = datetime.datetime.now(datetime.timezone.utc)
+    cur_s, cur_y = _cur_season(now)
     targets = [
         (MONTH_QUERY, _month_vars(now.year, now.month), "month"),
         (YEAR_QUERY, {"y": now.year}, "year"),
+        (DISC_QUERY, {"page": 1, "perPage": 16, "sort": ["TRENDING_DESC"]}, "discover-trending"),
+        (DISC_QUERY, {"page": 1, "perPage": 16, "sort": ["POPULARITY_DESC"], "season": cur_s, "seasonYear": cur_y}, "discover-season"),
+        (DISC_QUERY, {"page": 1, "perPage": 30, "sort": ["POPULARITY_DESC"], "status": "RELEASING"}, "discover-airing"),
     ]
     warmed = 0
     for q, v, label in targets:
@@ -384,7 +397,7 @@ def warm_schedule(force=False):
             fetch(q, v, fresh=force, wait=5)
             warmed += 1
         except AniListError as err:
-            log(f"Schedule warm ({label}) skipped: {err}")
+            log(f"Warm ({label}) skipped: {err}")
     return warmed
 
 

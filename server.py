@@ -25,6 +25,7 @@ import stream
 
 news.init(db.DATA_DIR)
 anilist.init(db.DATA_DIR)
+stream.init(db.DATA_DIR)
 
 SITE_DIR = config.WEB_DIR
 COOKIE = "anikir_session"
@@ -495,6 +496,13 @@ class Handler(BaseHTTPRequestHandler):
                 qs = parse_qs(urlparse(self.path).query)
                 try:
                     return self._json(200, {"episodes": stream.episodes((qs.get("id") or [""])[0])})
+                except stream.StreamError as e:
+                    return self._json(e.status, {"error": str(e)})
+
+            if path == "/api/stream/skip" and method == "GET":
+                qs = parse_qs(urlparse(self.path).query)
+                try:
+                    return self._json(200, {"results": stream.skip_times((qs.get("mal") or [""])[0], (qs.get("ep") or [""])[0])})
                 except stream.StreamError as e:
                     return self._json(e.status, {"error": str(e)})
 

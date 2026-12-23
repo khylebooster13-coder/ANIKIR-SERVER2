@@ -1,8 +1,11 @@
 import base64
 import json
 import re
+import sqlite3
 import threading
 import time
+import urllib.error
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs, quote, unquote, urljoin, urlparse
 
@@ -11,10 +14,19 @@ REST = BASE + "/api/theme/"
 OBF_KEY = "otaku-embed-v1"
 MP_KEY = b"i?LMTAx0Q6,:}50U".ljust(32, b"\x00")
 MP_IV = b"W0;27ToaUpl_P%'c"
+SKIP_URL = "https://api.aniskip.com/v2/skip-times"
+TTL_SEARCH = 24 * 3600
+TTL_EPISODES = 3600
+TTL_SKIP = 7 * 86400
+TTL_SKIP_EMPTY = 24 * 3600
+MAX_DISK = 5000
 
 _local = threading.local()
 _cache = {}
 _cache_lock = threading.Lock()
+_db = None
+_db_lock = threading.Lock()
+_db_puts = 0
 
 
 class StreamError(Exception):
@@ -44,17 +56,76 @@ def _session():
     return s
 
 
-def _cached(key, ttl, fn):
+def init(data_dir):
+    global _db
+    try:
+        data_dir.mkdir(parents=True, exist_ok=True)
+        _db = sqlite3.connect(str(data_dir / "stream_cache.db"), check_same_thread=False, timeout=10)
+        _db.execute("PRAGMA journal_mode=WAL")
+        _db.execute("CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, exp REAL, val TEXT, used REAL)")
+        _db.commit()
+    except sqlite3.Error:
+        _db = None
+
+
+def _disk_get(key, now):
+    if _db is None:
+        return None
+    try:
+        with _db_lock:
+            row = _db.execute("SELECT exp, val FROM cache WHERE key=?", (key,)).fetchone()
+    except sqlite3.Error:
+        return None
+    if not row or row[0] <= now:
+        return None
+    try:
+        val = json.loads(row[1])
+    except ValueError:
+        return None
+    return row[0], val
+
+
+def _disk_put(key, exp, val, now):
+    global _db_puts
+    if _db is None:
+        return
+    try:
+        raw = json.dumps(val, separators=(",", ":"))
+    except (TypeError, ValueError):
+        return
+    try:
+        with _db_lock:
+            _db.execute("INSERT OR REPLACE INTO cache (key, exp, val, used) VALUES (?,?,?,?)", (key, exp, raw, now))
+            _db_puts += 1
+            if _db_puts % 200 == 0:
+                _db.execute("DELETE FROM cache WHERE exp < ?", (now,))
+                _db.execute("DELETE FROM cache WHERE key IN (SELECT key FROM cache ORDER BY used DESC LIMIT -1 OFFSET ?)", (MAX_DISK,))
+            _db.commit()
+    except sqlite3.Error:
+        pass
+
+
+def _cached(key, ttl, fn, persist=False):
     now = time.time()
     with _cache_lock:
         hit = _cache.get(key)
         if hit and hit[0] > now:
             return hit[1]
+    if persist:
+        dhit = _disk_get(key, now)
+        if dhit is not None:
+            with _cache_lock:
+                _cache[key] = dhit
+            return dhit[1]
     val = fn()
+    exp_ttl = ttl(val) if callable(ttl) else ttl
+    exp = now + exp_ttl
     with _cache_lock:
         if len(_cache) > 512:
             _cache.clear()
-        _cache[key] = (now + ttl, val)
+        _cache[key] = (exp, val)
+    if persist:
+        _disk_put(key, exp, val, now)
     return val
 
 
@@ -181,7 +252,7 @@ def search(query):
     q = (query or "").strip()
     if not q:
         return []
-    return _cached(f"srch:{q.lower()}", 600, lambda: _parse_cards(_get(f"{BASE}/browse?keyword={quote(q)}").text))
+    return _cached(f"srch:{q.lower()}", TTL_SEARCH, lambda: _parse_cards(_get(f"{BASE}/browse?keyword={quote(q)}").text), persist=True)
 
 
 def _fetch_episodes(anime_id):
@@ -208,7 +279,40 @@ def episodes(anime_id):
     aid = re.sub(r"[^\d]", "", str(anime_id or ""))
     if not aid:
         raise StreamError("Invalid anime id", 400)
-    return _cached(f"eps:{aid}", 600, lambda: _fetch_episodes(aid))
+    return _cached(f"eps:{aid}", TTL_EPISODES, lambda: _fetch_episodes(aid), persist=True)
+
+
+def _fetch_skip(mal, ep):
+    url = f"{SKIP_URL}/{mal}/{ep}?types[]=op&types[]=ed&episodeLength=0"
+    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "ANIKIR/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            data = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return []
+        raise StreamError("Skip lookup unavailable.", 502)
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        raise StreamError("Skip lookup unavailable.", 502)
+    out = []
+    for row in data.get("results") or []:
+        t = row.get("skipType")
+        iv = row.get("interval") or {}
+        st, en = iv.get("startTime"), iv.get("endTime")
+        if t in ("op", "ed") and isinstance(st, (int, float)) and isinstance(en, (int, float)) and en > st >= 0:
+            out.append({"skipType": t, "interval": {"startTime": st, "endTime": en}})
+    return out
+
+
+def skip_times(mal_raw, ep_raw):
+    mal_s = re.sub(r"[^\d]", "", str(mal_raw or ""))
+    ep_s = re.sub(r"[^\d]", "", str(ep_raw or ""))
+    if not mal_s or not ep_s:
+        raise StreamError("Invalid mal or ep", 400)
+    mal, ep = int(mal_s), int(ep_s)
+    if mal <= 0 or ep <= 0:
+        raise StreamError("Invalid mal or ep", 400)
+    return _cached(f"skip:{mal}:{ep}", lambda v: TTL_SKIP if v else TTL_SKIP_EMPTY, lambda: _fetch_skip(mal, ep), persist=True)
 
 
 def _fetch_servers(ep_id):
