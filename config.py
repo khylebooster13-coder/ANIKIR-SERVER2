@@ -66,6 +66,8 @@ TURSO_TOKEN = os.environ.get("ANIKIR_TURSO_TOKEN", "").strip()
 
 DB_SYNC = _flag("ANIKIR_DB_SYNC")
 
+NO_VIDEO_PROXY = _flag("ANIKIR_NO_VIDEO_PROXY")
+
 
 ENV_FILE = HERE / ".env"
 

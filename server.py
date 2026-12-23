@@ -523,9 +523,14 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/stream/proxy" and method == "GET":
                 qs = parse_qs(urlparse(self.path).query)
                 kind = (qs.get("t") or ["seg"])[0]
+                u_b64 = (qs.get("u") or [""])[0]
+                if config.NO_VIDEO_PROXY:
+                    raw_url = stream._unb64(u_b64).split("?")[0].lower() if u_b64 else ""
+                    if kind not in ("sub", "img") or raw_url.endswith((".m3u8", ".ts", ".m4s", ".mp4", ".mkv", ".webm")):
+                        return self._json(403, {"error": "Video proxy is disabled on this server."})
                 try:
                     ctype, body, upstream = stream.fetch_proxy(
-                        (qs.get("u") or [""])[0],
+                        u_b64,
                         (qs.get("ref") or [""])[0],
                         kind,
                     )
