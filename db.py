@@ -155,6 +155,13 @@ CREATE TABLE IF NOT EXISTS user_data (
   user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   doc TEXT NOT NULL,
   updated REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pw_resets (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  code_hash TEXT NOT NULL,
+  expires REAL NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  created REAL NOT NULL
 )
 """
 
@@ -190,12 +197,12 @@ class UserError(ValueError):
     pass
 
 
-PASSWORD_RULE = "Password needs at least 6 characters and 1 capital letter."
+PASSWORD_RULE = "Password needs at least 8 characters and 1 capital letter."
 
 
 def password_problem(password: str):
     pw = password or ""
-    if len(pw) < 6 or not any(c.isupper() for c in pw):
+    if len(pw) < 8 or not any(c.isupper() for c in pw):
         return PASSWORD_RULE
     return None
 
@@ -281,7 +288,7 @@ def set_password(user_id: int, password: str):
 
 def change_password(user_id: int, old: str, new: str, keep_token: str = None) -> bool:
     if password_problem(new):
-        raise UserError("The new password needs at least 6 characters and 1 capital letter.")
+        raise UserError("The new password needs at least 8 characters and 1 capital letter.")
     with _lock:
         r = _con.execute("SELECT pw_salt, pw_hash FROM users WHERE id=?", (user_id,)).fetchone()
     if not r or not _check_pw(old or "", r["pw_salt"], r["pw_hash"]):
@@ -302,10 +309,84 @@ def rename_user(user_id: int, display_name: str):
 
 def delete_user(user_id: int):
     with _lock, _con:
+        _con.execute("DELETE FROM pw_resets WHERE user_id=?", (user_id,))
         _con.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
         _con.execute("DELETE FROM user_data WHERE user_id=?", (user_id,))
         _con.execute("DELETE FROM users WHERE id=?", (user_id,))
     _forget_tokens()
+
+
+RESET_TTL_SECS = 900
+RESET_COOLDOWN_SECS = 120
+RESET_MAX_ATTEMPTS = 5
+
+
+def _reset_hash(code: str, salt: str) -> str:
+    return salt + ":" + hashlib.sha256((salt + ":" + code).encode()).hexdigest()
+
+
+def _reset_match(code: str, stored: str) -> bool:
+    if ":" not in (stored or ""):
+        return False
+    salt, _ = stored.split(":", 1)
+    return hmac.compare_digest(_reset_hash(code, salt), stored)
+
+
+def create_reset_code(email: str):
+    em = (email or "").strip()
+    if not em:
+        return None
+    now = time.time()
+    with _lock:
+        u = _con.execute("SELECT id, username, email FROM users WHERE email = ? COLLATE NOCASE", (em,)).fetchone()
+        if not u:
+            return None
+        prev = _con.execute("SELECT created FROM pw_resets WHERE user_id=?", (u["id"],)).fetchone()
+        if prev and now - prev["created"] < RESET_COOLDOWN_SECS:
+            return None
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    code_hash = _reset_hash(code, secrets.token_hex(8))
+    with _lock, _con:
+        _con.execute(
+            "INSERT OR REPLACE INTO pw_resets (user_id, code_hash, expires, attempts, created) VALUES (?,?,?,?,?)",
+            (u["id"], code_hash, now + RESET_TTL_SECS, 0, now),
+        )
+    return u["email"], u["username"], code
+
+
+def reset_password_with_code(email: str, code: str, new_password: str):
+    em = (email or "").strip()
+    cd = (code or "").strip()
+    if not em or not EMAIL_RE.match(em):
+        raise UserError("Enter a valid email address.")
+    if not re.match(r"^\d{6}$", cd):
+        raise UserError("Enter the 6-digit code from your email.")
+    if password_problem(new_password):
+        raise UserError("The new password needs at least 8 characters and 1 capital letter.")
+    now = time.time()
+    with _lock:
+        u = _con.execute("SELECT id, username FROM users WHERE email = ? COLLATE NOCASE", (em,)).fetchone()
+        if not u:
+            raise UserError("Invalid or expired reset code.")
+        row = _con.execute("SELECT code_hash, expires, attempts FROM pw_resets WHERE user_id=?", (u["id"],)).fetchone()
+    if not row or row["expires"] < now or row["attempts"] >= RESET_MAX_ATTEMPTS:
+        with _lock, _con:
+            _con.execute("DELETE FROM pw_resets WHERE user_id=?", (u["id"],))
+        raise UserError("Invalid or expired reset code.")
+    if not _reset_match(cd, row["code_hash"]):
+        with _lock, _con:
+            if row["attempts"] + 1 >= RESET_MAX_ATTEMPTS:
+                _con.execute("DELETE FROM pw_resets WHERE user_id=?", (u["id"],))
+            else:
+                _con.execute("UPDATE pw_resets SET attempts = attempts + 1 WHERE user_id=?", (u["id"],))
+        raise UserError("Invalid or expired reset code.")
+    salt = secrets.token_hex(16)
+    with _lock, _con:
+        _con.execute("UPDATE users SET pw_salt=?, pw_hash=? WHERE id=?", (salt, _hash_pw(new_password, salt), u["id"]))
+        _con.execute("DELETE FROM sessions WHERE user_id=?", (u["id"],))
+        _con.execute("DELETE FROM pw_resets WHERE user_id=?", (u["id"],))
+    _forget_tokens()
+    return u["username"]
 
 
 def get_user(user_id: int):

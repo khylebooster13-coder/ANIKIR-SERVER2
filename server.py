@@ -19,6 +19,7 @@ import config
 import db
 import dbsync
 import kir_opencode as kir
+import mailer
 import news
 import onair
 import stream
@@ -269,6 +270,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "same-origin")
+        if ctype.startswith("text/html"):
+            csp = (
+                "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+                "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+                "font-src 'self' data: https://fonts.gstatic.com; "
+                "img-src 'self' data: blob: https:; media-src 'self' blob: https:; "
+                "connect-src 'self' https:; frame-src 'self' https:; worker-src 'self' blob:; "
+                "object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'"
+                + ("; upgrade-insecure-requests" if config.SECURE_COOKIE else "")
+            )
+            self.send_header("Content-Security-Policy", csp)
         for k, v in (headers or {}).items():
             self.send_header(k, v)
         self.end_headers()
@@ -432,6 +444,63 @@ class Handler(BaseHTTPRequestHandler):
                 if self._same_origin_write():
                     db.logout(self._token())
                 return self._json(200, {"ok": True}, {"Set-Cookie": f"{COOKIE}=; {COOKIE_FLAGS}; Max-Age=0"})
+
+            if path == "/api/forgot" and method == "POST":
+                if not self._same_origin_write():
+                    return self._json(403, {"error": "Bad request"})
+                if not mailer.enabled():
+                    return self._json(503, {"error": "Password reset email isn't set up yet."})
+                ip = self._ip()
+                now = time.time()
+                b = self._body()
+                email_addr = str(b.get("email", "")).strip()
+                if not db.EMAIL_RE.match(email_addr):
+                    return self._json(400, {"error": "Enter a valid email address."})
+                ip_key = f"fp:{ip}"
+                em_key = f"fpe:{email_addr.lower()}"
+                day_key = "fp:day"
+                with _fail_lock:
+                    recent_ip = [t for t in _login_fails.get(ip_key, []) if now - t < 900]
+                    recent_em = [t for t in _login_fails.get(em_key, []) if now - t < 3600]
+                    recent_day = [t for t in _login_fails.get(day_key, []) if now - t < 86400]
+                    _login_fails[ip_key] = recent_ip
+                    _login_fails[em_key] = recent_em
+                    _login_fails[day_key] = recent_day
+                    if len(recent_ip) >= 5 or len(recent_em) >= 3:
+                        return self._json(429, {"error": "Too many reset requests. Please wait before trying again."})
+                    if len(recent_day) >= 80:
+                        return self._json(429, {"error": "Reset emails are temporarily paused. Try again later."})
+                    _login_fails.setdefault(ip_key, []).append(now)
+                    _login_fails.setdefault(em_key, []).append(now)
+                res = db.create_reset_code(email_addr)
+                if res:
+                    to_email, uname, code = res
+                    try:
+                        mailer.send_reset_code(to_email, uname, code)
+                        with _fail_lock:
+                            _login_fails.setdefault(day_key, []).append(now)
+                        Handler.log_fn(f"{ip}  reset code sent: {uname}")
+                    except mailer.MailError as e:
+                        return self._json(502, {"error": str(e)})
+                return self._json(200, {"ok": True, "message": "If that email has an account, we sent a 6-digit code."})
+
+            if path == "/api/reset-password" and method == "POST":
+                if not self._same_origin_write():
+                    return self._json(403, {"error": "Bad request"})
+                ip = self._ip()
+                now = time.time()
+                key = f"rp:{ip}"
+                with _fail_lock:
+                    recent = [t for t in _login_fails.get(key, []) if now - t < 900]
+                    _login_fails[key] = recent
+                if len(recent) >= 10:
+                    return self._json(429, {"error": "Too many attempts. Wait 15 minutes and try again."})
+                with _fail_lock:
+                    _login_fails.setdefault(key, []).append(now)
+                b = self._body()
+                uname = db.reset_password_with_code(str(b.get("email", "")), str(b.get("code", "")), str(b.get("new", "")))
+                Handler.log_fn(f"{ip}  password reset: {uname}")
+                return self._json(200, {"ok": True, "username": uname})
 
             if path == "/api/news" and method == "GET":
                 q = urlparse(self.path).query

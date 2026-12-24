@@ -68,6 +68,10 @@ DB_SYNC = _flag("ANIKIR_DB_SYNC")
 
 NO_VIDEO_PROXY = _flag("ANIKIR_NO_VIDEO_PROXY")
 
+RESEND_KEY = os.environ.get("ANIKIR_RESEND_KEY", "").strip()
+
+EMAIL_FROM = os.environ.get("ANIKIR_EMAIL_FROM", "").strip() or "ANIKIR <noreply@mail.khria.tech>"
+
 
 ENV_FILE = HERE / ".env"
 
