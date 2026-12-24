@@ -1,6 +1,8 @@
 import base64
+import ipaddress
 import json
 import re
+import socket
 import sqlite3
 import threading
 import time
@@ -146,6 +148,33 @@ def _is_http(url):
     return urlparse(url).scheme in ("http", "https")
 
 
+def _is_public_http(url):
+    p = urlparse(url or "")
+    if p.scheme not in ("http", "https"):
+        return False
+    host = (p.hostname or "").strip().lower().rstrip(".")
+    if not host or host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+        return False
+    try:
+        return ipaddress.ip_address(host).is_global
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, p.port or (443 if p.scheme == "https" else 80), type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        ip_str = info[4][0].split("%")[0]
+        try:
+            if not ipaddress.ip_address(ip_str).is_global:
+                return False
+        except ValueError:
+            return False
+    return True
+
+
 def _proxy_url(url, ref=None, kind="seg"):
     if not url or not isinstance(url, str):
         return None
@@ -164,7 +193,7 @@ def _proxy_url(url, ref=None, kind="seg"):
     return f"/api/stream/proxy?{q}"
 
 
-def _get(url, referer=None, timeout=12, retries=3, stream=False, origin=None, xhr=False):
+def _get(url, referer=None, timeout=12, retries=3, stream=False, origin=None, xhr=False, public_only=False):
     headers = {"Referer": referer or (BASE + "/")}
     if origin:
         headers["Origin"] = origin
@@ -177,10 +206,32 @@ def _get(url, referer=None, timeout=12, retries=3, stream=False, origin=None, xh
     last_err = None
     for i in range(retries):
         try:
-            r = _session().get(url, headers=headers, timeout=timeout, stream=stream)
-            if r.status_code == 200:
-                return r
-            last_err = f"HTTP {r.status_code}"
+            if public_only:
+                cur = url
+                r = None
+                for _ in range(6):
+                    if not _is_public_http(cur):
+                        raise StreamError("Blocked URL", 403)
+                    r = _session().get(cur, headers=headers, timeout=timeout, stream=stream, allow_redirects=False)
+                    if r.status_code in (301, 302, 303, 307, 308):
+                        loc = r.headers.get("Location") or ""
+                        try:
+                            r.close()
+                        except Exception:
+                            pass
+                        if not loc:
+                            raise StreamError("Invalid redirect", 502)
+                        cur = urljoin(cur, loc)
+                        continue
+                    break
+                if r is not None and r.status_code == 200:
+                    return r
+                last_err = f"HTTP {r.status_code if r is not None else 'redirect'}"
+            else:
+                r = _session().get(url, headers=headers, timeout=timeout, stream=stream)
+                if r.status_code == 200:
+                    return r
+                last_err = f"HTTP {r.status_code}"
         except StreamError:
             raise
         except Exception as e:
@@ -662,10 +713,12 @@ def fetch_proxy(u_b64, ref_b64, kind="seg"):
     ref = _unb64(ref_b64) or (BASE + "/")
     if not url or not _is_http(url):
         raise StreamError("Invalid URL", 400)
+    if not _is_public_http(url):
+        raise StreamError("Blocked URL", 403)
     if kind == "seg" and url.split("?")[0].lower().endswith(".m3u8"):
         kind = "m3u8"
     origin = None if kind == "img" else _origin_of(ref)
-    r = _get(url, referer=ref, origin=origin, timeout=20, retries=2, stream=(kind in ("seg", "img")))
+    r = _get(url, referer=ref, origin=origin, timeout=20, retries=2, stream=(kind in ("seg", "img")), public_only=True)
     if kind == "m3u8":
         return "application/vnd.apple.mpegurl", _rewrite_manifest(r.text, url, ref).encode("utf-8"), None
     if kind == "sub":
